@@ -408,11 +408,13 @@ func _on_salvaged(r: Dictionary, _at: Vector2) -> void:
 	catch_box.move_to_front()
 
 
-func _on_arrived(sea: String, gift: int) -> void:
+func _on_arrived(sea: String, gift: int, reward: Dictionary) -> void:
+	var msg := "到达 %s！金币 +%s" % [sea, Items.fmt(int(reward["coins"]))]
 	if gift >= 0:
-		show_toast("到达 %s！送你一间 %d号舱" % [sea, gift + 1])
-	else:
-		show_toast("到达 %s！" % sea)
+		msg += "，送你一间 %d号舱" % (gift + 1)
+	if not reward["animal"].is_empty():
+		msg += "，岸边救起一只%s（在仓库里）" % AnimalDB.by_id[reward["animal"]["id"]]["name"]
+	show_toast(msg)
 
 
 func _refresh_voyage() -> void:

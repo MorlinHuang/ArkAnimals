@@ -1,10 +1,13 @@
 extends RefCounted
 ## 静态配置：食物、背景、地面、装饰、动物食性与喜好、价格与数值。（策划案 v1 第 4～7 节，数值可直接改这里）
+## 数值的来由和各节点预计时间见 docs/方舟动物_数值设计_v0.1.md
 
 # ---------- 数值 ----------
 const STAR_MULT: Array[float] = [1.0, 1.0, 1.3, 1.7, 2.2, 3.0, 4.0, 6.0]   # 下标=星级（1～7）
 const STAR_WEIGHT: Array[float] = [0.0, 50.0, 30.0, 13.0, 5.0, 1.5, 0.4, 0.1]
-const BASE_PER_MIN: Array[float] = [0.0, 1.0, 2.0, 3.5, 5.0, 8.0]          # 下标=体型档
+const BASE_PER_MIN: Array[float] = [0.0, 4.0, 7.0, 11.0, 17.0, 28.0]       # 下标=体型档
+const START_COINS := 200          # 开局金币：够马上领养一只小型萌宠
+const TIER_WEIGHT: Array[float] = [0.0, 5.0, 4.0, 3.0, 2.0, 1.0]           # 打捞、到达送动物时各体型档的权重：越大的越难遇到
 const ADOPT_PRICE: Array[int] = [0, 120, 300, 720, 1800, 4300]             # 下标=体型档，同种每买一只 ×1.5
 const STORE_MINUTES := 120.0      # 地上没捡的金币上限 = 每分钟产金 × 1.5 × 120，满了就停产
 const COIN_DROP_MINUTES := 2.0    # 攒够约 2 分钟的产量掉一枚金币到地上
@@ -13,29 +16,40 @@ const HUNGER_PER_HOUR := 10.0
 const MOOD_DRIFT_PER_MIN := 2.0
 const PET_MOOD := 5.0
 const PET_MAX_PER_10MIN := 3
-const POOP_MIN_S := 20.0 * 60.0
-const POOP_MAX_S := 40.0 * 60.0
+const POOP_MIN_S := 40.0 * 60.0
+const POOP_MAX_S := 80.0 * 60.0
 const POOP_MAX_PER_CABIN := 12
+const SICK_HUNGRY_PER_MIN := 0.01     # 饱腹低于 10 时，每分钟生病概率
+const SICK_DIRTY_POOPS := 8           # 舱里便便到这么多算脏
+const SICK_DIRTY_PER_MIN := 0.001     # 舱里脏时，每只动物每分钟生病概率
 const CABIN_CAP0 := 60
 const CABIN_CAP_STEP := 10
 const CABIN_CAP_MAX := 120
-const CABIN_CAP_PRICE0 := 2000
-## 10 间舱：2～5 号航行到达新航区时免费送（也可先用金币解锁），6～10 号用金币
-const CABIN_PRICE: Array[int] = [0, 2000, 5000, 12000, 25000, 55000, 120000, 260000, 560000, 1200000]
+const CABIN_CAP_PRICE0 := 5000        # 扩容价，每扩一次翻倍
+const CABIN_MAX_ANIMALS := 40         # 一间舱最多住多少只（和容量格数分开算，防止全是小动物挤满画面）
+## 10 间舱：2～5 号航行满第 1 / 3 / 6 / 10 段时免费送（也可先用金币解锁），6～10 号用金币
+const CABIN_PRICE: Array[int] = [0, 3000, 10000, 30000, 80000, 200000, 450000, 900000, 1800000, 4000000]
 const CABIN_BY_VOYAGE := [1, 2, 3, 4]
+const CABIN_GIFT_LEGS := [1, 3, 6, 10]    # 和 CABIN_BY_VOYAGE 一一对应：航行满几段送这间舱
 
 # ---------- 航行 ----------
-const LEG_SECONDS := 1800.0       # 一段航区 30 分钟（游戏开着就一直在开，关着也算，最多补 24 小时）
+const LEG_SECONDS := 1800.0       # 一段航区 30 分钟（游戏开着就一直在开；关着时最多开到下一个航区就停下等你）
+const ARRIVE_BONUS_MINUTES := 5.0 # 每到达一段，奖励全船这么多分钟的产金
+const ARRIVE_BONUS_MIN := 50      # 到达奖励保底
+const ARRIVE_ANIMAL_EVERY := 2    # 每到达几段，送一只当前洲还没登记过的动物
+const SALVAGE_MINUTES := 0.1      # 一个漂浮物的金币 = 全船这么多分钟的产金（再乘品质倍率，上下浮动三成）
+const SALVAGE_MIN := 10           # 漂浮物金币保底
+const QUALITY_MULT: Array[float] = [1.0, 1.5, 2.5, 4.0, 7.0]   # 白 绿 蓝 紫 橙
 ## 世界海图：极地冰化、海面上涨，五大洲都被淹掉一圈。每个洲一片航区、一种主题色。
 ## 亚洲是起点（免费）；其他四洲首次前往要付金币，之后免费来回。
 ## key 是素材目录名 assets/voyage/<key>/，也是存档里记的航区名；open=false 的洲海图上能看到但去不了（现在五洲都画好了）。
 ## pos = 名牌中心在海图（440×230）上的位置
 const SEAS := [
 	{"key": "asia", "name": "亚洲", "col": Color8(236, 112, 120), "open": true, "pos": Vector2(318, 80), "price": 0, "see": "富士山、长城、樱花"},
-	{"key": "europe", "name": "欧洲", "col": Color8(150, 124, 220), "open": true, "pos": Vector2(214, 32), "price": 5000, "see": "阿尔卑斯雪山、铁塔、风车", "lm_front": true},
-	{"key": "africa", "name": "非洲", "col": Color8(240, 190, 72), "open": true, "pos": Vector2(196, 122), "price": 15000, "see": "乞力马扎罗山、金字塔、狮身人面像", "lm_front": true},
-	{"key": "america", "name": "美洲", "col": Color8(110, 170, 90), "open": true, "pos": Vector2(92, 92), "price": 40000, "see": "安第斯雪山、自由女神、玛雅神庙", "lm_front": true},
-	{"key": "oceania", "name": "澳洲", "col": Color8(204, 100, 70), "open": true, "pos": Vector2(372, 146), "price": 80000, "see": "乌鲁鲁巨岩、歌剧院、珊瑚礁", "lm_front": true},
+	{"key": "europe", "name": "欧洲", "col": Color8(150, 124, 220), "open": true, "pos": Vector2(214, 32), "price": 8000, "see": "阿尔卑斯雪山、铁塔、风车", "lm_front": true},
+	{"key": "africa", "name": "非洲", "col": Color8(240, 190, 72), "open": true, "pos": Vector2(196, 122), "price": 150000, "see": "乞力马扎罗山、金字塔、狮身人面像", "lm_front": true},
+	{"key": "america", "name": "美洲", "col": Color8(110, 170, 90), "open": true, "pos": Vector2(92, 92), "price": 800000, "see": "安第斯雪山、自由女神、玛雅神庙", "lm_front": true},
+	{"key": "oceania", "name": "澳洲", "col": Color8(204, 100, 70), "open": true, "pos": Vector2(372, 146), "price": 3000000, "see": "乌鲁鲁巨岩、歌剧院、珊瑚礁", "lm_front": true},
 ]
 const START_SEA := "asia"
 
@@ -63,11 +77,11 @@ const SEA_FLOATS := {
 }
 const QUALITY := [["白色", Color8(236, 226, 206)], ["绿色", Color8(96, 146, 80)], ["蓝色", Color8(80, 130, 200)],
 	["紫色", Color8(150, 90, 190)], ["橙色", Color8(230, 140, 50)]]
-## 方舟升级（原表三项）：价格 = price0 × 2^(等级-1)
+## 方舟升级（原表三项）：价格 = price0 × mul^(等级-1)
 const UPGRADES := {
-	"eng":   {"name": "方舟引擎", "icon": "wheel", "max": 10, "price0": 500, "what": "发现漂浮物间隔"},
-	"radar": {"name": "方舟雷达", "icon": "net", "max": 5, "price0": 2500, "what": "漂浮物品质上限"},
-	"luck":  {"name": "方舟运气", "icon": "sprout", "max": 8, "price0": 8000, "what": "额外发现概率"},
+	"eng":   {"name": "方舟引擎", "icon": "wheel", "max": 10, "price0": 1000, "mul": 2.5, "what": "发现漂浮物间隔"},
+	"radar": {"name": "方舟雷达", "icon": "net", "max": 5, "price0": 10000, "mul": 6.0, "what": "漂浮物品质上限"},
+	"luck":  {"name": "方舟运气", "icon": "sprout", "max": 8, "price0": 20000, "mul": 3.0, "what": "额外发现概率"},
 }
 const UPGRADE_ORDER := ["eng", "radar", "luck"]
 
@@ -81,7 +95,7 @@ static func float_interval(eng: int) -> float:
 
 
 static func extra_chance(luck: int) -> float:
-	return 0.05 * float(luck)
+	return 0.03 * float(luck)
 
 
 static func upgrade_text(k: String, lv: int) -> String:

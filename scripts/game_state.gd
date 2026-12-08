@@ -17,7 +17,7 @@ signal coin_dropped(cabin_idx: int, c: Dictionary, fresh: bool)   # fresh=false 
 signal view_resized         # 窗口宽高变了（view_w / view_h 已更新）
 signal voyage_changed       # 航程、升级等级变了
 signal sea_changed          # 换了海域（世界海图上起航）
-signal voyage_arrived(sea: String, cabin_idx: int)              # 到达新航区；cabin_idx=顺带免费解锁的舱（-1 没有）
+signal voyage_arrived(sea: String, cabin_idx: int, reward: Dictionary)   # 到达新航区；cabin_idx=顺带免费解锁的舱（-1 没有）；reward={coins, animal(动物记录或空字典)}
 
 var save_path := "user://save.json"
 const VIEW_H := 290           # 画面逻辑高度（三档窗口 = 这张画面整倍放大 1/2/3 倍）
@@ -26,7 +26,7 @@ var view_h := VIEW_H          # 画面逻辑高度：窗口高出整倍数时多
 var time_scale := 1.0          # 自测加速用；正式游戏为 1
 var force_night := -1          # -1 跟随电脑时间；0 白天；1 夜晚（自测用）
 
-var coins: int = 12830
+var coins: int = Items.START_COINS
 var cur_cabin: int = 0
 var cabins: Array = []
 var animals: Array = []
@@ -39,7 +39,7 @@ var decor_stock: Dictionary = {}
 var registered: Dictionary = {}
 var adopt_count: Dictionary = {}
 var test_all_species := false
-var test_infinite_coins := true   # 测试用：金币钉在 TEST_COINS，花了不减。上线前改回 false
+var test_infinite_coins := false  # 测试用：true 时金币钉在 TEST_COINS，花了不减
 const TEST_COINS := 99999999
 var voyage: Dictionary = {}   # {leg 第几段航区, dist 本段已航行秒数, eng, radar, luck 升级等级}
 var _next_uid: int = 1
@@ -86,7 +86,16 @@ func can_place(e: Dictionary, i := -1) -> bool:
 		i = cur_cabin
 	if int(e["cabin"]) == i:
 		return false
-	return used_capacity(i) + int(AnimalDB.by_id[e["id"]]["cost"]) <= cabin_cap(i)
+	return cabin_animals(i).size() < Items.CABIN_MAX_ANIMALS and used_capacity(i) + int(AnimalDB.by_id[e["id"]]["cost"]) <= cabin_cap(i)
+
+
+## 全船（所有舱里的动物）当前每分钟产金
+func fleet_rate() -> float:
+	var s := 0.0
+	for e in animals:
+		if int(e["cabin"]) >= 0:
+			s += rate_per_min(e)
+	return s
 
 
 func find(uid: int) -> Dictionary:
@@ -229,9 +238,9 @@ func _step(dt: float) -> void:
 		if check_sick and not e["sick"]:
 			var p := 0.0
 			if float(e["full"]) < 10.0:
-				p += 0.05
-			if cabins[i]["poops"].size() >= 5:
-				p += 0.03
+				p += Items.SICK_HUNGRY_PER_MIN
+			if cabins[i]["poops"].size() >= Items.SICK_DIRTY_POOPS:
+				p += Items.SICK_DIRTY_PER_MIN
 			if randf() < p:
 				e["sick"] = true
 				if i == cur_cabin:
@@ -596,17 +605,47 @@ func _sail(dt: float) -> void:
 		voyage["dist"] = float(voyage["dist"]) - Items.LEG_SECONDS
 		voyage["leg"] = int(voyage["leg"]) + 1
 		var gift := -1
-		for ci in Items.CABIN_BY_VOYAGE:
-			if not cabins[ci]["open"]:
+		for k in Items.CABIN_BY_VOYAGE.size():
+			var ci: int = Items.CABIN_BY_VOYAGE[k]
+			if int(voyage["leg"]) >= int(Items.CABIN_GIFT_LEGS[k]) and not cabins[ci]["open"]:
 				unlock_cabin(ci, true)
 				gift = ci
 				break
-		voyage_arrived.emit(sea_name(), gift)
+		voyage_arrived.emit(sea_name(), gift, _arrive_reward())
 	voyage_changed.emit()
 
 
+## 到达奖励：一笔金币（全船几分钟的产金）；每隔几段再送一只当前洲还没登记过的动物，放进仓库
+func _arrive_reward() -> Dictionary:
+	var bonus := maxi(Items.ARRIVE_BONUS_MIN, int(round(fleet_rate() * Items.ARRIVE_BONUS_MINUTES / 10.0)) * 10)
+	gain(bonus)
+	var out := {"coins": bonus, "animal": {}}
+	if int(voyage["leg"]) % Items.ARRIVE_ANIMAL_EVERY == 0:
+		var cont: String = cur_sea()["name"]
+		var id := _pick_species(AnimalDB.list.filter(func(a): return a["continent"] == cont and not registered.has(a["id"])))
+		if id != "":
+			out["animal"] = make_animal(id, Items.roll_stars())
+			animals_changed.emit()
+	return out
+
+
+## 按体型权重从一批种类里抽一种（越大的越难抽到）；空表返回空串
+func _pick_species(pool: Array) -> String:
+	var total := 0.0
+	for a in pool:
+		total += Items.TIER_WEIGHT[int(a["tier"])]
+	var r := randf() * total
+	for a in pool:
+		r -= Items.TIER_WEIGHT[int(a["tier"])]
+		if r <= 0.0:
+			return a["id"]
+	return "" if pool.is_empty() else pool[-1]["id"]
+
+
 func upgrade_price(k: String) -> int:
-	return int(Items.UPGRADES[k]["price0"]) * int(pow(2, int(voyage[k]) - 1))
+	var p := float(Items.UPGRADES[k]["price0"]) * pow(float(Items.UPGRADES[k]["mul"]), int(voyage[k]) - 1)
+	var unit := pow(10.0, floorf(log(p) / log(10.0)) - 1.0)      # 留两位有效数字：39,063 → 39,000
+	return int(round(p / unit) * unit)
 
 
 func upgrade(k: String) -> bool:
@@ -627,7 +666,8 @@ func salvage(force_extra := false) -> Dictionary:
 		if randf() < 0.5 / float(k):
 			q = k
 			break
-	var coins_got := int(round(randf_range(60.0, 120.0) * (1.0 + 0.8 * q) / 10.0)) * 10
+	var coins_got := maxi(Items.SALVAGE_MIN, int(round(fleet_rate() * Items.SALVAGE_MINUTES * randf_range(0.7, 1.3))))
+	coins_got = int(round(float(coins_got) * Items.QUALITY_MULT[q]))
 	gain(coins_got)
 	var out := {"coins": coins_got, "q": q, "extra": {}}
 	if force_extra or randf() < Items.extra_chance(int(voyage["luck"])):
@@ -637,7 +677,7 @@ func salvage(force_extra := false) -> Dictionary:
 			var pool: Array = AnimalDB.list.filter(func(a): return a["continent"] == cont)
 			if randf() < 0.2:
 				pool = AnimalDB.list.filter(func(a): return a["continent"] == "萌宠")
-			var id: String = pool[randi() % pool.size()]["id"]
+			var id := _pick_species(pool)
 			var is_new := not registered.has(id)
 			var e := make_animal(id, Items.roll_stars())
 			animals_changed.emit()
@@ -659,7 +699,7 @@ func salvage(force_extra := false) -> Dictionary:
 
 # ================= 存档 =================
 func new_game() -> void:
-	coins = 12830
+	coins = Items.START_COINS
 	cur_cabin = 0
 	cabins.clear()
 	for i in 10:
@@ -687,6 +727,7 @@ func new_game() -> void:
 	for pair in [["tuzi", 2], ["gou", 1], ["mao", 1], ["feijiu", 2], ["longmao", 1]]:
 		var e := make_animal(pair[0], pair[1])
 		e["cabin"] = 0
+		e["stored"] = float(drop_unit(e)) * randf_range(0.3, 0.9)   # 零头预先攒了一部分：开局半分钟内就陆续掉第一枚金币
 
 
 func save() -> void:
@@ -755,12 +796,12 @@ func load_save() -> void:
 	_offline(Time.get_unix_time_from_system() - float(d["t"]))
 
 
-## 离线：船照常航行；船舱里的动物照常产金掉在地上（到上限停）；饱腹照常下降但最低停在 30；不拉便便、不生病
+## 离线：船最多开到下一个航区就停下等你（不然睡一觉回来，按段数送的舱和动物全到手了）；船舱里的动物照常产金掉在地上（到上限停）；饱腹照常下降但最低停在 30；不拉便便、不生病
 func _offline(sec: float) -> void:
 	sec = clampf(sec, 0.0, 24.0 * 3600.0)
 	if sec < 5.0:
 		return
-	_sail(sec)
+	_sail(minf(sec, Items.LEG_SECONDS - float(voyage["dist"])))
 	for e in animals:
 		if int(e["cabin"]) < 0:
 			continue

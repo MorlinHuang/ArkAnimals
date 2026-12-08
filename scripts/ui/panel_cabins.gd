@@ -53,7 +53,7 @@ func _fill() -> void:
 			u.add_theme_stylebox_override("normal", Kit.tex_box("btn_hot", 2, 3))
 			u.tooltip_text = "解锁要 %s 金币" % Items.fmt(Items.CABIN_PRICE[i])
 			if i in Items.CABIN_BY_VOYAGE:
-				u.tooltip_text += "，或者航行到新航区免费送"
+				u.tooltip_text += "，或者航行满 %d 段免费送" % Items.CABIN_GIFT_LEGS[Items.CABIN_BY_VOYAGE.find(i)]
 			u.pressed.connect(_on_unlock.bind(i))
 			h.add_child(u)
 	var cap := Game.cabin_cap(Game.cur_cabin)

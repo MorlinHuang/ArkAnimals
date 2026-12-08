@@ -164,6 +164,8 @@ func _on_place(e: Dictionary) -> void:
 	var need := int(AnimalDB.by_id[e["id"]]["cost"])
 	if Game.place(e):
 		toast("%s 走进了 %d号舱" % [e["name"], Game.cur_cabin + 1])
+	elif Game.cabin_animals().size() >= Items.CABIN_MAX_ANIMALS:
+		toast("当前舱住满了：一间舱最多 %d 只" % Items.CABIN_MAX_ANIMALS)
 	else:
 		toast("当前舱容量不够：还剩 %d 格，%s 要占 %d 格" % [Game.cabin_cap(Game.cur_cabin) - Game.used_capacity(), e["name"], need])
 
