@@ -9,6 +9,10 @@ func _title() -> String:
 	return "船舱"
 
 
+func _icon() -> String:
+	return "door"
+
+
 func _build_body(v: VBoxContainer) -> void:
 	cards = GridContainer.new()
 	cards.columns = 2
@@ -46,7 +50,7 @@ func _fill() -> void:
 			b.disabled = true
 			b.text = "%d号舱  未解锁" % [i + 1]
 			var u := Kit.hot(Kit.btn(Items.fmt(Items.CABIN_PRICE[i]), "", 60, 20))
-			u.add_theme_stylebox_override("normal", Kit.tex_box("btn_hot", 4, 2, 3))
+			u.add_theme_stylebox_override("normal", Kit.tex_box("btn_hot", 2, 3))
 			u.tooltip_text = "解锁要 %s 金币" % Items.fmt(Items.CABIN_PRICE[i])
 			if i in Items.CABIN_BY_VOYAGE:
 				u.tooltip_text += "，或者航行到新航区免费送"

@@ -1,6 +1,6 @@
 extends RefCounted
-## 界面工具：统一像素风（木框 1 格深描边 + 奶油底、绿=选中、14 格图标、缝合像素字体不抗锯齿）。
-## 素材在 assets/kit/ui、assets/kit/icons（云桌面 tools/mk_godot_kit.py 导出）。
+## 界面工具：统一像素风（照 UI 设计稿 v1：厚木框+金铆钉+奶油底、圆角按钮、绿=选中、14 格图标、缝合像素字体不抗锯齿）。
+## 皮肤在 assets/kit/ui（云桌面 tools/mk_ui2.py 生成），图标在 assets/kit/icons（tools/mk_godot_kit.py）。
 
 const INK := Color8(59, 35, 20)
 const TXT := Color8(74, 44, 23)
@@ -16,14 +16,22 @@ const MUTED := Color8(140, 112, 86)
 const HEART := ["0110110", "1111111", "1111111", "0111110", "0011100", "0001000"]
 const STAR := ["00100", "01110", "11111", "01110", "01010"]
 
+## 每张皮肤的九宫格边宽（= mk_ui2.py 画的框厚，改图必须同步改这里）
+const EDGE := {
+	"panel": 7, "plaque": 5, "pill_dark": 6,
+	"btn": 5, "btn_hover": 5, "btn_sel": 5, "btn_off": 5, "btn_hot": 5,
+	"slot": 3, "slot_hover": 3, "slot_sel": 3, "chip": 3,
+}
 
-static func tex_box(name: String, margin: int, pad_x: int, pad_y: int) -> StyleBoxTexture:
+
+static func tex_box(name: String, pad_x: int, pad_y: int) -> StyleBoxTexture:
 	var s := StyleBoxTexture.new()
 	s.texture = load("res://assets/kit/ui/%s.png" % name)
-	s.texture_margin_left = margin
-	s.texture_margin_right = margin
-	s.texture_margin_top = margin
-	s.texture_margin_bottom = margin
+	var m: int = EDGE[name]
+	s.texture_margin_left = m
+	s.texture_margin_right = m
+	s.texture_margin_top = m
+	s.texture_margin_bottom = m
 	s.content_margin_left = pad_x
 	s.content_margin_right = pad_x
 	s.content_margin_top = pad_y
@@ -44,11 +52,11 @@ static func make_theme() -> Theme:
 	var t := Theme.new()
 	t.default_font = font()
 	t.default_font_size = 12
-	t.set_stylebox("normal", "Button", tex_box("btn", 4, 5, 3))
-	t.set_stylebox("hover", "Button", tex_box("btn_hover", 4, 5, 3))
-	t.set_stylebox("pressed", "Button", tex_box("btn_sel", 4, 5, 3))
-	t.set_stylebox("hover_pressed", "Button", tex_box("btn_sel", 4, 5, 3))
-	t.set_stylebox("disabled", "Button", tex_box("btn_off", 4, 5, 3))
+	t.set_stylebox("normal", "Button", tex_box("btn", 5, 3))
+	t.set_stylebox("hover", "Button", tex_box("btn_hover", 5, 3))
+	t.set_stylebox("pressed", "Button", tex_box("btn_sel", 5, 3))
+	t.set_stylebox("hover_pressed", "Button", tex_box("btn_sel", 5, 3))
+	t.set_stylebox("disabled", "Button", tex_box("btn_off", 5, 3))
 	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	t.set_color("font_color", "Button", TXT)
 	t.set_color("font_hover_color", "Button", TXT)
@@ -57,18 +65,18 @@ static func make_theme() -> Theme:
 	t.set_color("font_hover_pressed_color", "Button", CREAM)
 	t.set_color("font_disabled_color", "Button", Color8(236, 226, 206))
 	t.set_constant("h_separation", "Button", 3)
-	t.set_stylebox("panel", "PanelContainer", tex_box("panel", 5, 7, 6))
+	t.set_stylebox("panel", "PanelContainer", tex_box("panel", 9, 8))
 	t.set_color("font_color", "Label", TXT)
 	t.set_constant("line_spacing", "Label", 0)
 	t.set_constant("separation", "HBoxContainer", 3)
 	t.set_constant("separation", "VBoxContainer", 3)
 	t.set_constant("h_separation", "GridContainer", 3)
 	t.set_constant("v_separation", "GridContainer", 3)
-	t.set_stylebox("normal", "LineEdit", tex_box("slot", 1, 3, 2))
-	t.set_stylebox("focus", "LineEdit", tex_box("slot_sel", 1, 3, 2))
+	t.set_stylebox("normal", "LineEdit", tex_box("slot", 3, 2))
+	t.set_stylebox("focus", "LineEdit", tex_box("slot_sel", 3, 2))
 	t.set_color("font_color", "LineEdit", TXT)
 	t.set_color("caret_color", "LineEdit", TXT)
-	t.set_stylebox("panel", "TooltipPanel", tex_box("chip", 1, 3, 2))
+	t.set_stylebox("panel", "TooltipPanel", tex_box("chip", 3, 2))
 	t.set_color("font_color", "TooltipLabel", TXT)
 	# 滚动条：细木条
 	var sb := StyleBoxFlat.new()
@@ -103,8 +111,8 @@ static func btn(text: String, icon_name := "", w := 0, h := 18) -> Button:
 
 ## 橙色按钮：购买 / 确认
 static func hot(b: Button) -> Button:
-	b.add_theme_stylebox_override("normal", tex_box("btn_hot", 4, 5, 3))
-	b.add_theme_stylebox_override("hover", tex_box("btn_hover", 4, 5, 3))
+	b.add_theme_stylebox_override("normal", tex_box("btn_hot", 5, 3))
+	b.add_theme_stylebox_override("hover", tex_box("btn_hover", 5, 3))
 	return b
 
 
@@ -114,15 +122,54 @@ static func slot(w: int, h: int) -> Button:
 	b.custom_minimum_size = Vector2(w, h)
 	b.focus_mode = Control.FOCUS_NONE
 	b.toggle_mode = true
-	b.add_theme_stylebox_override("normal", tex_box("slot", 1, 1, 1))
-	b.add_theme_stylebox_override("hover", tex_box("slot_hover", 1, 1, 1))
-	b.add_theme_stylebox_override("pressed", tex_box("slot_sel", 1, 1, 1))
-	b.add_theme_stylebox_override("hover_pressed", tex_box("slot_sel", 1, 1, 1))
-	b.add_theme_stylebox_override("disabled", tex_box("slot", 1, 1, 1))
+	b.add_theme_stylebox_override("normal", tex_box("slot", 2, 2))
+	b.add_theme_stylebox_override("hover", tex_box("slot_hover", 2, 2))
+	b.add_theme_stylebox_override("pressed", tex_box("slot_sel", 2, 2))
+	b.add_theme_stylebox_override("hover_pressed", tex_box("slot_sel", 2, 2))
+	b.add_theme_stylebox_override("disabled", tex_box("slot", 2, 2))
 	b.add_theme_color_override("font_pressed_color", TXT)
 	b.add_theme_color_override("font_hover_pressed_color", TXT)
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	return b
+
+
+## 深色条（金币、容量）：深棕底 + 奶油字
+static func dark(b: Button) -> Button:
+	for st in ["normal", "hover", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, tex_box("pill_dark", 7, 3))
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(c, CREAM)
+	return b
+
+
+## 面板顶上的标题牌：图标 + 字
+static func plaque(text: String, icon_name := "") -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", tex_box("plaque", 8, 2))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 3)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	p.add_child(h)
+	if icon_name != "":
+		var t := TextureRect.new()
+		t.texture = icon(icon_name)
+		t.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		h.add_child(t)
+	h.add_child(label(text))
+	return p
+
+
+## 圆形关闭钮
+static func close_btn() -> TextureButton:
+	var b := TextureButton.new()
+	b.texture_normal = load("res://assets/kit/ui/close.png")
+	b.texture_hover = load("res://assets/kit/ui/close_hover.png")
+	b.texture_pressed = load("res://assets/kit/ui/close_hover.png")
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.tooltip_text = "关闭"
 	return b
 
 
@@ -136,7 +183,7 @@ static func label(text := "", col := TXT) -> Label:
 
 static func chip_panel() -> PanelContainer:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", tex_box("chip", 1, 3, 2))
+	p.add_theme_stylebox_override("panel", tex_box("chip", 3, 2))
 	return p
 
 

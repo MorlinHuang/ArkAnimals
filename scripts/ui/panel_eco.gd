@@ -4,6 +4,7 @@ extends "res://scripts/ui/panel_base.gd"
 
 const WIN := Rect2i(137, 70, 70, 58)      # 色板截取：第一扇窗连窗框
 const FLR := Rect2i(300, 187, 70, 33)     # 色板截取：一段地板
+const CabinScript := preload("res://scripts/cabin.gd")
 
 var sel_bg := -1
 var sel_floor := -1
@@ -14,6 +15,10 @@ var _fl_sw: Dictionary = {}
 
 func _title() -> String:
 	return "生态环境"
+
+
+func _icon() -> String:
+	return "sprout"
 
 
 func _subs() -> Array:
@@ -44,7 +49,7 @@ func _bg_swatch(k: int) -> Texture2D:
 		wall.convert(Image.FORMAT_RGBA8)
 		var img := Image.create(WIN.size.x, WIN.size.y, false, Image.FORMAT_RGBA8)
 		img.blit_rect(view, WIN, Vector2i.ZERO)
-		img.blend_rect(wall, WIN, Vector2i.ZERO)
+		img.blend_rect(wall, Rect2i(WIN.position + Vector2i(0, CabinScript.WALL_EXTRA), WIN.size), Vector2i.ZERO)   # 墙图上面加高过
 		_bg_sw[k] = ImageTexture.create_from_image(img)
 	return _bg_sw[k]
 

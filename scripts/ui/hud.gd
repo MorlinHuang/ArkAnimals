@@ -10,18 +10,23 @@ const PanelCabins := preload("res://scripts/ui/panel_cabins.gd")
 const PanelStore := preload("res://scripts/ui/panel_store.gd")
 const PanelEco := preload("res://scripts/ui/panel_eco.gd")
 const PanelUpgrade := preload("res://scripts/ui/panel_upgrade.gd")
+const PanelWorld := preload("res://scripts/ui/panel_world.gd")
+const PanelBook := preload("res://scripts/ui/panel_book.gd")
+const PanelSettings := preload("res://scripts/ui/panel_settings.gd")
 
 const PANEL_POS := Vector2(372, 4)
 const PANEL_SIZE := Vector2(528, 196)
 
 var cabin
 var voyage
+var desk                     # 桌宠窗口（main 建好后赋值，设置页用）
 var view := "cabin"          # cabin 船舱 / voyage 航行
 var root: Control
 var plate: PanelContainer
 var plate_name: Label
 var plate_hearts: Array = []
 var tools: HBoxContainer
+var tabs_box: VBoxContainer
 var b_feed: Button
 var b_pet: Button
 var b_lock: Button
@@ -93,9 +98,27 @@ func _ready() -> void:
 	_refresh_counts()
 
 
+## 右侧的东西按 960 宽的稿子定位，窗口更宽时整体跟着右边走
+func _rx(x: float) -> float:
+	return x + Game.view_w - 960
+
+
+func _on_view_resized() -> void:
+	tools.position.x = _rx(900 - 3 * 24 - 4)
+	tabs_box.position.x = _rx(904)
+	for p in panels.values():
+		p.position.x = _rx(PANEL_POS.x + PANEL_SIZE.x - p.panel_size.x)
+	switch_btn.position.y = Game.view_h - 24
+	if dialog.visible:
+		dialog.position.x = round(_rx(PANEL_POS.x + PANEL_SIZE.x / 2) - dialog.size.x / 2)
+	_refresh_counts()
+
+
 func bind(_cabin, _voyage) -> void:
+	Game.view_resized.connect(_on_view_resized)
 	cabin = _cabin
 	voyage = _voyage
+	Game.sea_changed.connect(_refresh_voyage)      # 换洲当下就换名牌，不等定时刷新
 	cabin.animal_clicked.connect(_on_animal_clicked)
 	cabin.decor_clicked.connect(_on_decor_clicked)
 	cabin.message.connect(show_toast)
@@ -148,7 +171,7 @@ func _build_tools() -> void:
 	b_lock.tooltip_text = "锁定：船舱不响应点击，防误触"
 	b_lock.toggled.connect(_on_lock)
 	tools.add_child(b_lock)
-	tools.position = Vector2(900 - 3 * 24 - 4, 4)
+	tools.position = Vector2(_rx(900 - 3 * 24 - 4), 4)
 	# 模式提示
 	hint = Kit.chip_panel()
 	hint.visible = false
@@ -193,14 +216,15 @@ func _refresh_hint() -> void:
 		hint_icon.texture = Kit.icon("hearthand")
 		hint_label.text = "按住鼠标在动物身上来回划"
 	hint.reset_size()
-	hint.position = Vector2(900 - 4 - hint.size.x, 28)
+	hint.position = Vector2(_rx(900 - 4 - hint.size.x), 28)
 
 
 # ---------------- 右侧主页签 ----------------
 func _build_tabs() -> void:
 	var v := VBoxContainer.new()
+	tabs_box = v
 	v.add_theme_constant_override("separation", 2)
-	v.position = Vector2(904, 4)
+	v.position = Vector2(_rx(904), 4)
 	root.add_child(v)
 	for pair in [["wheel", "航行"], ["paw", "动物"], ["map", "世界"], ["book", "图鉴"]]:
 		var b := Kit.btn(pair[1], pair[0], 52, 22)
@@ -217,16 +241,17 @@ func _on_tab(name: String) -> void:
 			show_view("voyage")
 		"动物":
 			show_view("cabin")
-		_:
-			show_toast("%s页还没做" % name)
-			_sync_tabs()
+		"世界":
+			open_panel("" if cur_panel == "world" else "world")
+		"图鉴":
+			open_panel("" if cur_panel == "book" else "book")
 
 
 func _sync_tabs() -> void:
 	tab_btns["航行"].set_pressed_no_signal(view == "voyage")
 	tab_btns["动物"].set_pressed_no_signal(view == "cabin")
-	tab_btns["世界"].set_pressed_no_signal(false)
-	tab_btns["图鉴"].set_pressed_no_signal(false)
+	tab_btns["世界"].set_pressed_no_signal(cur_panel == "world")
+	tab_btns["图鉴"].set_pressed_no_signal(cur_panel == "book")
 
 
 ## 切换画面：船舱 ↔ 航行
@@ -265,10 +290,10 @@ func _build_bottom() -> void:
 	cap_plus = Kit.btn("", "plus", 22, 22)
 	cap_plus.pressed.connect(_on_expand)
 	bottom.add_child(cap_plus)
-	coin_btn = Kit.btn("", "coin", 0, 22)
+	coin_btn = Kit.dark(Kit.btn("", "coin", 0, 22))
 	coin_btn.tooltip_text = "金币"
 	bottom.add_child(coin_btn)
-	for t in [["door", "船舱", "cabins"], ["crate", "仓库", "store"], ["sprout", "生态", "eco"], ["gear", "设置", ""]]:
+	for t in [["door", "船舱", "cabins"], ["crate", "仓库", "store"], ["sprout", "生态", "eco"], ["gear", "设置", "settings"]]:
 		var b := Kit.btn(t[1], t[0], 0, 22)
 		b.pressed.connect(_on_bottom.bind(t[2]))
 		bottom.add_child(b)
@@ -279,10 +304,10 @@ func _build_voyage_ui() -> void:
 	# 左下一键切换（绿底）
 	switch_btn = Kit.btn("主界面", "wheel", 0, 22)
 	for st in ["normal", "hover"]:
-		switch_btn.add_theme_stylebox_override(st, Kit.tex_box("btn_sel", 4, 5, 3))
+		switch_btn.add_theme_stylebox_override(st, Kit.tex_box("btn_sel", 5, 3))
 	switch_btn.add_theme_color_override("font_color", Kit.CREAM)
 	switch_btn.add_theme_color_override("font_hover_color", Kit.CREAM)
-	switch_btn.position = Vector2(4, 228 - 24)
+	switch_btn.position = Vector2(4, Game.view_h - 24)
 	switch_btn.pressed.connect(func(): show_view("cabin" if view == "voyage" else "voyage"))
 	root.add_child(switch_btn)
 	# 左上海域名牌 + 航程
@@ -308,10 +333,10 @@ func _build_voyage_ui() -> void:
 	vbottom = HBoxContainer.new()
 	vbottom.add_theme_constant_override("separation", 2)
 	root.add_child(vbottom)
-	vcoin_btn = Kit.btn("", "coin", 0, 22)
+	vcoin_btn = Kit.dark(Kit.btn("", "coin", 0, 22))
 	vcoin_btn.tooltip_text = "金币"
 	vbottom.add_child(vcoin_btn)
-	for t in [["tools", "升级", "upgrade"], ["crate", "仓库", "store"], ["gear", "设置", ""]]:
+	for t in [["tools", "升级", "upgrade"], ["crate", "仓库", "store"], ["gear", "设置", "settings"]]:
 		var b := Kit.btn(t[1], t[0], 0, 22)
 		b.pressed.connect(_on_bottom.bind(t[2]))
 		vbottom.add_child(b)
@@ -331,7 +356,7 @@ func _build_voyage_ui() -> void:
 	cv.add_child(catch_row)
 	var ok := Kit.btn("收下", "", 0, 20)
 	for st in ["normal", "hover"]:
-		ok.add_theme_stylebox_override(st, Kit.tex_box("btn_sel", 4, 5, 3))
+		ok.add_theme_stylebox_override(st, Kit.tex_box("btn_sel", 5, 3))
 	ok.add_theme_color_override("font_color", Kit.CREAM)
 	ok.add_theme_color_override("font_hover_color", Kit.CREAM)
 	ok.pressed.connect(func(): catch_box.visible = false)
@@ -340,7 +365,7 @@ func _build_voyage_ui() -> void:
 
 func _catch_cell(tex: Texture2D, text: String, tag := "", tag_col: Color = Color8(236, 186, 64)) -> void:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", Kit.tex_box("slot", 1, 3, 2))
+	p.add_theme_stylebox_override("panel", Kit.tex_box("slot", 3, 2))
 	p.custom_minimum_size = Vector2(52, 44)
 	catch_row.add_child(p)
 	var v := VBoxContainer.new()
@@ -379,7 +404,7 @@ func _on_salvaged(r: Dictionary, _at: Vector2) -> void:
 			_catch_cell(load("res://assets/kit/decor/%s.png" % ex["id"]), Items.DECORS[ex["id"]]["name"])
 	catch_box.visible = true
 	catch_box.reset_size()
-	catch_box.position = Vector2(150, round((228 - catch_box.get_combined_minimum_size().y) / 2) - 10)
+	catch_box.position = Vector2(150, round((Game.view_h - catch_box.get_combined_minimum_size().y) / 2) - 10)
 	catch_box.move_to_front()
 
 
@@ -397,14 +422,11 @@ func _refresh_voyage() -> void:
 	vplate_pct.text = "%d%%" % int(k * 100.0)
 	vcoin_btn.text = Items.fmt(Game.coins)
 	vbottom.reset_size()
-	vbottom.position = Vector2(956 - vbottom.get_combined_minimum_size().x, 228 - 24)
+	vbottom.position = Vector2(_rx(956) - vbottom.get_combined_minimum_size().x, Game.view_h - 24)
 
 
 func _on_bottom(p: String) -> void:
-	if p == "":
-		show_toast("设置还没做")
-	else:
-		open_panel("" if cur_panel == p else p)
+	open_panel("" if cur_panel == p else p)
 
 
 func _on_expand() -> void:
@@ -434,7 +456,7 @@ func _refresh_counts() -> void:
 	coin_btn.text = Items.fmt(Game.coins)
 	_refresh_voyage()
 	bottom.reset_size()
-	bottom.position = Vector2(956 - bottom.get_combined_minimum_size().x, 228 - 24)
+	bottom.position = Vector2(_rx(956) - bottom.get_combined_minimum_size().x, Game.view_h - 24)
 	_refresh_hint()
 
 
@@ -451,8 +473,14 @@ func open_panel(name: String, sub := "") -> void:
 				p = PanelEco.new()
 			"upgrade":
 				p = PanelUpgrade.new()
+			"world":
+				p = PanelWorld.new()
+			"book":
+				p = PanelBook.new()
+			"settings":
+				p = PanelSettings.new()
 		p.hud = self
-		p.position = Vector2(PANEL_POS.x + PANEL_SIZE.x - p.panel_size.x, PANEL_POS.y)
+		p.position = Vector2(_rx(PANEL_POS.x + PANEL_SIZE.x - p.panel_size.x), PANEL_POS.y)
 		p.custom_minimum_size = p.panel_size
 		p.size = p.panel_size
 		root.add_child(p)
@@ -470,6 +498,8 @@ func open_panel(name: String, sub := "") -> void:
 	if name != "eco":
 		_on_decor_clicked(null)
 	_refresh_hint()
+	if tab_btns.has("世界"):
+		_sync_tabs()
 
 
 # ---------------- 点动物的信息气泡 ----------------
@@ -560,8 +590,8 @@ func _fill_bubble() -> void:
 
 func _place_bubble() -> void:
 	var a = bubble_animal
-	var p: Vector2 = a.position + Vector2(-bubble.size.x / 2, -a.h - bubble.size.y - 22)
-	p.x = clamp(p.x, 2, 900 - bubble.size.x)
+	var p: Vector2 = a.global_position + Vector2(-bubble.size.x / 2, -a.h - bubble.size.y - 22)
+	p.x = clamp(p.x, 2, _rx(900) - bubble.size.x)
 	p.y = max(p.y, 2)
 	bubble.position = p.round()
 
@@ -586,8 +616,8 @@ func _on_decor_clicked(n) -> void:
 	if n:
 		decor_bar.move_to_front()
 		decor_bar.reset_size()
-		var p: Vector2 = n.position + Vector2(-decor_bar.size.x / 2, n.offset.y - decor_bar.size.y - 3)
-		p.x = clamp(p.x, 2, 900 - decor_bar.size.x)
+		var p: Vector2 = n.global_position + Vector2(-decor_bar.size.x / 2, n.offset.y - decor_bar.size.y - 3)
+		p.x = clamp(p.x, 2, _rx(900) - decor_bar.size.x)
 		p.y = max(p.y, 2)
 		decor_bar.position = p.round()
 
@@ -639,7 +669,7 @@ func ask_name(title: String, init: String, cb: Callable) -> void:
 	_dialog_cb = cb
 	dialog.visible = true
 	dialog.reset_size()
-	dialog.position = (Vector2(PANEL_POS.x + PANEL_SIZE.x / 2, 100) - dialog.size / 2).round()
+	dialog.position = (Vector2(_rx(PANEL_POS.x + PANEL_SIZE.x / 2), 100) - dialog.size / 2).round()
 	dialog.move_to_front()
 	dialog_edit.grab_focus()
 	dialog_edit.select_all()
@@ -656,6 +686,7 @@ func _build_toast() -> void:
 	toast = Kit.chip_panel()
 	toast.visible = false
 	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast.z_index = 1            # 面板是用到才建的、会排在后面，提示条要压在所有面板上面
 	root.add_child(toast)
 	toast_label = Kit.label()
 	toast.add_child(toast_label)
@@ -666,7 +697,7 @@ func show_toast(msg: String) -> void:
 	toast.visible = true
 	toast.reset_size()
 	toast.move_to_front()
-	toast.position = Vector2(round((960 - toast.get_combined_minimum_size().x) / 2), 6)
+	toast.position = Vector2(round((Game.view_w - toast.get_combined_minimum_size().x) / 2), 6)
 	_toast_t = 2.4
 
 

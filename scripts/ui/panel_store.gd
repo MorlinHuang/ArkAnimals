@@ -14,6 +14,10 @@ func _title() -> String:
 	return "仓库"
 
 
+func _icon() -> String:
+	return "crate"
+
+
 func _subs() -> Array:
 	return [["mine", "动物", "paw"], ["shop", "领养", "hearthand"], ["food", "食物", "carrot"]]
 

@@ -9,6 +9,7 @@ const Items := preload("res://scripts/items.gd")
 var cabin
 var voyage
 var hud
+var desk
 var _auto_dir := ""
 
 
@@ -19,16 +20,47 @@ func _ready() -> void:
 			_auto_dir = a.get_slice("=", 1)
 	if _auto_dir != "":
 		Game.save_path = "user://autotest_save.json"
+		Game.test_infinite_coins = false
 		Game.new_game()
+	get_viewport().size_changed.connect(_on_resized)
+	_on_resized()
+	var world := CanvasGroup.new()       # 船舱+航行合成一层，桌宠窗口变淡时整层一起淡
+	add_child(world)
 	cabin = preload("res://scripts/cabin.gd").new()
-	add_child(cabin)
+	world.add_child(cabin)
 	voyage = preload("res://scripts/voyage.gd").new()
-	add_child(voyage)
+	world.add_child(voyage)
 	hud = preload("res://scripts/ui/hud.gd").new()
 	add_child(hud)
+	desk = preload("res://scripts/desk_window.gd").new()
+	add_child(desk)
+	desk.setup(world, hud.root, _auto_dir == "")
+	hud.desk = desk
 	hud.bind(cabin, voyage)
 	if _auto_dir != "":
 		_autotest(_auto_dir)
+
+
+## 窗口拉宽时画面跟着铺满：船舱加开间、航行背景多卷一段、界面贴边
+func _on_resized() -> void:
+	var sz := get_viewport().get_visible_rect().size
+	var w := maxi(960, int(sz.x))
+	var h := maxi(Game.VIEW_H, int(sz.y))
+	if w != Game.view_w or h != Game.view_h:
+		Game.view_w = w
+		Game.view_h = h
+		Game.view_resized.emit()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	# 鼠标滚轮切三档窗口高度（面板里的滚动列表会先吃掉滚轮，不会走到这里）
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP and desk.scale < desk.max_scale():
+			desk.set_scale(desk.scale + 1)
+			get_viewport().set_input_as_handled()
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and desk.scale > 1:
+			desk.set_scale(desk.scale - 1)
+			get_viewport().set_input_as_handled()
 
 
 func _shot(name: String) -> void:
@@ -52,11 +84,55 @@ func _click(p: Vector2) -> void:
 		await get_tree().process_frame
 
 
+## 真发滚轮：先把档位推到底（times 次），测“到头不再变”
+func _wheel(btn: int, times: int) -> void:
+	for n in (times if btn == MOUSE_BUTTON_WHEEL_DOWN else 1):
+		var ev := InputEventMouseButton.new()
+		ev.button_index = btn
+		ev.pressed = true
+		ev.position = Vector2(480, 140)
+		ev.global_position = ev.position
+		get_viewport().push_input(ev, true)
+		await get_tree().process_frame
+		await get_tree().process_frame
+
+
 func _btn(parent: Node, text: String) -> Button:
 	for b in parent.get_children():
 		if b is Button and b.text == text:
 			return b
 	return null
+
+
+## 撒娇：素材没到的先拿走路帧顶替。让动物朝房间中间走着，真点它身上：立即切到撒娇帧、原地停住；
+## 播放中再点不重播；播完接着走。顺带验点击判定按当前帧算（帧外透明处点不中）。
+func _test_cute(a) -> void:
+	if a.cute.is_empty():
+		var fake: Dictionary = a.walk.duplicate()
+		fake["fps"] = 6.0
+		a.cute = fake
+	var xa: float = a.pos_f.x
+	a._walk_to(Vector2(xa + (200.0 if xa < Game.view_w / 2.0 else -200.0), a.pos_f.y), a.S.WALK)
+	await _wait(0.5)
+	var hit := Vector2.INF
+	for dy in range(-a.h + 1, 0, 2):
+		for dx in range(-a.w, a.w, 2):
+			var p: Vector2 = a.position + Vector2(dx, dy)
+			if hit == Vector2.INF and a.hit_test(p) and cabin._pick(p) == a and cabin._pick_coin_at(p) == null:
+				hit = p
+	var miss: bool = a.hit_test(a.position + Vector2(0, -a.h * 3))
+	var x0: float = a.pos_f.x
+	await _click(cabin.to_global(hit))
+	var t0: float = a.cute_t
+	await _wait(0.3)
+	await _shot("04_cute.png")
+	var x1: float = a.pos_f.x
+	await _click(cabin.to_global(hit))
+	var t1: float = a.cute_t
+	var n: int = (a.cute["frames"] as Array).size()
+	await _wait(float(n) / float(a.cute["fps"]) + 0.4)
+	print("CUTE id=%s walked_dx=%.1f hit=%s miss_outside=%s started=%s frozen_dx=%.1f replay_blocked=%s ended=%s state=%d resumed_dx=%.1f" % [
+		a.e["id"], x0 - xa, hit != Vector2.INF, not miss, t0 >= 0.0, x1 - x0, t1 > 0.2, a.cute_t < 0.0, a.state, a.pos_f.x - x1])
 
 
 func _autotest(dir: String) -> void:
@@ -103,14 +179,15 @@ func _autotest(dir: String) -> void:
 	await _wait(0.6)
 	await _shot("03_bubble.png")
 	hud._on_animal_clicked(null)
-	# 真点一枚地上的金币
+	await _test_cute(cabin.animals[int(cats[5]["uid"])])
+	# 真点一枚地上的金币（挑没被左下、右下按钮挡住的）
 	var cn = null
 	for n in cabin.layer.get_children():
-		if n.is_in_group("coin"):
+		if n.is_in_group("coin") and (cn == null or (n.position.x > 80.0 and n.position.x < 540.0)):
 			cn = n
 	var before := Game.coins
 	var floor_before: int = Game.cabin()["coins"].size()
-	await _click(cn.position + Vector2(0, -4))
+	await _click(cn.global_position + Vector2(0, -4))
 	await _wait(0.2)
 	print("COIN_PICK gain=%d piles %d->%d" % [Game.coins - before, floor_before, Game.cabin()["coins"].size()])
 	await _shot("04_coin_pick.png")
@@ -120,7 +197,7 @@ func _autotest(dir: String) -> void:
 		await _shot(t[2])
 	hud.open_panel("")
 	# ---- 航行：真点右侧「航行」页签 ----
-	Game.voyage["dist"] = Items.FUJI_AT + 30.0
+	Game.voyage["dist"] = Items.LANDMARK_AT + 30.0
 	await _click(hud.tab_btns["航行"].get_global_rect().get_center())
 	await _wait(1.0)
 	print("VIEW after tab=%s voyage_visible=%s cabin_visible=%s" % [hud.view, voyage.visible, cabin.visible])
@@ -156,10 +233,136 @@ func _autotest(dir: String) -> void:
 	await _wait(2.5)
 	print("ARRIVE leg=%d sea=%s cabin2_open=%s" % [int(Game.voyage["leg"]), Game.sea_name(), Game.cabins[1]["open"]])
 	await _shot("17_arrive.png")
+	# 世界海图：真点「世界」页签 → 点欧洲（要付钱）→ 真点「解锁并起航」→ 航行画面换成欧洲的景；
+	# 再把其余三洲各开一遍截图，最后回亚洲（去过的洲不再收钱）
+	Game.gain(200000)
+	await _click(hud.tab_btns["世界"].get_global_rect().get_center())
+	await _wait(0.5)
+	var wp = hud.panels["world"]
+	print("WORLD open panel=%s tab=%s plates=%s" % [hud.cur_panel, hud.tab_btns["世界"].button_pressed, wp.plates.keys()])
+	await _shot("17a_world.png")
+	await _click(wp.plates["europe"].get_global_rect().get_center())
+	await _wait(0.3)
+	print("WORLD locked_cont btn=%s disabled=%s" % [wp.go_btn.text, wp.go_btn.disabled])
+	await _shot("17b_world_locked.png")
+	before = Game.coins
+	await _click(wp.go_btn.get_global_rect().get_center())
+	await _wait(0.6)
+	print("WORLD sail_europe paid=%d sea=%s view=%s panel=%s" % [before - Game.coins, Game.sea_name(), hud.view, hud.cur_panel])
+	for k in ["europe", "africa", "america", "oceania", "asia"]:
+		before = Game.coins
+		var why := "" if k == "europe" else Game.sail_to(k)
+		Game.voyage["dist"] = Items.LANDMARK_AT + 30.0
+		voyage._in_sea = INF
+		await _wait(0.5)
+		print("SEA %s why=%s paid=%d lm=%s x=%d mid_w=%d" % [k, why, before - Game.coins, voyage.landmark.visible, int(voyage.landmark.position.x), voyage.mid_wall.texture.get_width()])
+		await _shot("17s_sea_%s.png" % k)
+	await _click(hud.tab_btns["世界"].get_global_rect().get_center())
+	await _wait(0.5)
+	await _click(wp.plates["asia"].get_global_rect().get_center())
+	await _wait(0.3)
+	print("WORLD here btn=%s disabled=%s" % [wp.go_btn.text, wp.go_btn.disabled])
+	await _shot("17c_world_here.png")
+	await _click(hud.tab_btns["世界"].get_global_rect().get_center())
+	await _wait(0.3)
+	print("WORLD closed panel=%s" % hud.cur_panel)
+	# 图鉴：真点「图鉴」页签 → 点一只救到的 → 点一只没救到的（黑影）→ 救到的萌宠点「去领养」跳到仓库
+	await _click(hud.tab_btns["图鉴"].get_global_rect().get_center())
+	await _wait(0.5)
+	var bp = hud.panels["book"]
+	print("BOOK open panel=%s tab=%s cells=%d found=%d" % [hud.cur_panel, hud.tab_btns["图鉴"].button_pressed, bp.cells.size(), Game.registered.size()])
+	var got_id := ""
+	var miss_id := ""
+	for sp in bp.order:
+		if got_id == "" and Game.registered.has(sp["id"]) and sp["continent"] != "萌宠":
+			got_id = sp["id"]
+		if miss_id == "" and not Game.registered.has(sp["id"]):
+			miss_id = sp["id"]
+	if got_id != "":
+		await _click(bp.cells[got_id].get_global_rect().get_center())
+		await _wait(0.3)
+		print("BOOK got sel=%s" % bp.sel)
+		await _shot("18a_book_got.png")
+	if miss_id != "":
+		await _click(bp.cells[miss_id].get_global_rect().get_center())
+		await _wait(0.3)
+		print("BOOK miss sel=%s tip=%s" % [bp.sel, bp.cells[miss_id].tooltip_text])
+		await _shot("18b_book_miss.png")
+	await _click(bp.cells["tuzi"].get_global_rect().get_center())
+	await _wait(0.3)
+	await _shot("18c_book_pet.png")
+	var go: Button = null
+	for c in bp.detail.get_children():
+		if c is Button and c.text == "去领养":
+			go = c
+	await _click(go.get_global_rect().get_center())
+	await _wait(0.4)
+	print("BOOK adopt panel=%s sub=%s species=%s" % [hud.cur_panel, hud.panels["store"].sub, hud.panels["store"].sel_species])
+	await _shot("18d_book_to_store.png")
+	hud.open_panel("")
+	await _wait(0.2)
 	# 真点左下「回船舱」
 	await _click(hud.switch_btn.get_global_rect().get_center())
 	await _wait(0.5)
 	print("VIEW after switch=%s" % hud.view)
 	await _shot("18_back_cabin.png")
+	# 把窗口拉宽：船舱、航行、界面都要跟着铺满
+	get_window().size = Vector2i(3000, 290)
+	await _wait(0.8)
+	print("WIDE view_w=%d door_x=%d tabs_right=%d" % [Game.view_w, cabin.door_x, int(hud.tab_btns["航行"].get_global_rect().end.x)])
+	await _shot("19_wide_cabin.png")
+	hud.open_panel("store", "shop")
+	await _wait(0.4)
+	await _shot("20_wide_store.png")
+	hud.open_panel("")
+	hud.show_view("voyage")
+	await _wait(0.8)
+	await _shot("21_wide_voyage.png")
+	get_window().size = Vector2i(960, 290)
+	hud.show_view("cabin")
+	await _wait(0.8)
+	var far_x := 0.0
+	for an in cabin.animals.values():
+		far_x = maxf(far_x, an.pos_f.x)
+	print("NARROW view_w=%d max_animal_x=%d" % [Game.view_w, int(far_x)])
+	await _shot("22_back_narrow.png")
+	# 鼠标滚轮切三档：真发滚轮事件，每档截一张（航行、船舱各一张）
+	for i in 3:
+		await _wheel(MOUSE_BUTTON_WHEEL_UP if i > 0 else MOUSE_BUTTON_WHEEL_DOWN, 3)
+		for vw in ["voyage", "cabin"]:
+			hud.show_view(vw)
+			await _wait(0.8)
+			print("SCALE %d win=%s view=%dx%d" % [desk.scale, get_window().size, Game.view_w, Game.view_h])
+			await _shot("30_scale%d_%s.png" % [desk.scale, vw])
+	# 设置页：真点右下「设置」→ 切置顶/变淡/窗口档 → 重置存档只点一下（变成确认态）→ 关面板撤销
+	hud.show_view("cabin")
+	await _wait(0.3)
+	var set_btn: Button = null
+	for b in hud.bottom.get_children():
+		if b is Button and b.text == "设置":
+			set_btn = b
+	await _click(set_btn.get_global_rect().get_center())
+	await _wait(0.4)
+	var sp = hud.panels["settings"]
+	print("SETTINGS open panel=%s scale=%d on_top=%s fade=%s size_disabled=%s auto_disabled=%s" % [hud.cur_panel, desk.scale, desk.on_top, desk.fade,
+		sp.size_btns.map(func(b): return b.disabled), sp.auto_btns[0].disabled])
+	await _shot("40_settings.png")
+	await _click(sp.top_btns[1].get_global_rect().get_center())
+	await _wait(0.2)
+	await _click(sp.fade_btns[0].get_global_rect().get_center())
+	await _wait(0.2)
+	await _click(sp.size_btns[1].get_global_rect().get_center())
+	await _wait(0.6)
+	print("SETTINGS set on_top=%s fade=%s scale=%d win=%s" % [desk.on_top, desk.fade, desk.scale, get_window().size])
+	await _click(sp.reset_btn.get_global_rect().get_center())
+	await _wait(0.2)
+	print("SETTINGS reset_armed btn=%s animals=%d" % [sp.reset_btn.text, Game.animals.size()])
+	await _shot("41_settings_armed.png")
+	hud.open_panel("")
+	await _wait(0.1)
+	hud.open_panel("settings")
+	await _wait(0.2)
+	print("SETTINGS reopen btn=%s" % sp.reset_btn.text)
+	hud.open_panel("")
 	print("AUTOTEST_DONE coins=%d cap=%d/%d animals=%d floor_coins=%d" % [Game.coins, Game.used_capacity(0), Game.cabin_cap(0), Game.animals.size(), Game.cabin()["coins"].size()])
 	get_tree().quit()

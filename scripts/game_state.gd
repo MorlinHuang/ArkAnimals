@@ -14,10 +14,15 @@ signal animals_changed      # 动物记录变了（领养、放入、收回、�
 signal inventory_changed    # 食物、装饰库存、已购背景地面变了
 signal poop_added(cabin_idx: int, p: Dictionary)
 signal coin_dropped(cabin_idx: int, c: Dictionary, fresh: bool)   # fresh=false 表示并进了已有的一堆
+signal view_resized         # 窗口宽高变了（view_w / view_h 已更新）
 signal voyage_changed       # 航程、升级等级变了
+signal sea_changed          # 换了海域（世界海图上起航）
 signal voyage_arrived(sea: String, cabin_idx: int)              # 到达新航区；cabin_idx=顺带免费解锁的舱（-1 没有）
 
 var save_path := "user://save.json"
+const VIEW_H := 290           # 画面逻辑高度（三档窗口 = 这张画面整倍放大 1/2/3 倍）
+var view_w := 960             # 画面逻辑宽度：窗口拉宽时跟着变，最小 960（main.gd 维护）
+var view_h := VIEW_H          # 画面逻辑高度：窗口高出整倍数时多出来的部分（main.gd 维护）
 var time_scale := 1.0          # 自测加速用；正式游戏为 1
 var force_night := -1          # -1 跟随电脑时间；0 白天；1 夜晚（自测用）
 
@@ -34,6 +39,8 @@ var decor_stock: Dictionary = {}
 var registered: Dictionary = {}
 var adopt_count: Dictionary = {}
 var test_all_species := false
+var test_infinite_coins := true   # 测试用：金币钉在 TEST_COINS，花了不减。上线前改回 false
+const TEST_COINS := 99999999
 var voyage: Dictionary = {}   # {leg 第几段航区, dist 本段已航行秒数, eng, radar, luck 升级等级}
 var _next_uid: int = 1
 var _next_did: int = 1
@@ -45,6 +52,8 @@ var pos_of: Callable          # 由船舱画面提供：uid -> 动物当前位�
 
 func _ready() -> void:
 	load_save()
+	if test_infinite_coins:
+		coins = TEST_COINS
 
 
 # ================= 查询 =================
@@ -179,6 +188,12 @@ func mood_target(e: Dictionary) -> float:
 	return clampf(t, 0.0, 100.0)
 
 
+## 关窗口（任务栏右键关闭、Alt+F4）时也存一次，不丢最后不到 30 秒的进度
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save()
+
+
 # ================= 每秒结算 =================
 func _process(delta: float) -> void:
 	_tick += delta * time_scale
@@ -250,7 +265,7 @@ func _drop_coin(e: Dictionary, v: int) -> void:
 		pos = pos_of.call(uid)
 	if pos == null:
 		pos = Vector2(randi_range(40, 860), randi_range(194, 214))
-	var p := {"x": clampi(int(pos.x) + randi_range(-6, 6), 8, 952), "y": clampi(int(pos.y) + randi_range(0, 2), 194, 214),
+	var p := {"x": clampi(int(pos.x) + randi_range(-6, 6), 8, view_w - 8), "y": clampi(int(pos.y) + randi_range(0, 2), 194, 214),
 		"v": v, "uid": uid, "n": 1}
 	c["coins"].append(p)
 	coin_dropped.emit(i, p, true)
@@ -280,6 +295,10 @@ func _poop(e: Dictionary) -> void:
 
 # ================= 操作 =================
 func spend(n: int) -> bool:
+	if test_infinite_coins:
+		coins = TEST_COINS
+		coins_changed.emit()
+		return true
 	if coins < n:
 		return false
 	coins -= n
@@ -288,7 +307,7 @@ func spend(n: int) -> bool:
 
 
 func gain(n: int) -> void:
-	coins += n
+	coins = TEST_COINS if test_infinite_coins else coins + n
 	coins_changed.emit()
 
 
@@ -532,10 +551,34 @@ func decor_moved() -> void:
 
 
 # ================= 航行 =================
-func sea_name(leg := -1) -> String:
-	if leg < 0:
-		leg = int(voyage["leg"])
-	return "%s · %s" % [Items.SEA_CONT, Items.SEAS[leg % Items.SEAS.size()]]
+func cur_sea() -> Dictionary:
+	return Items.sea(voyage["sea"])
+
+
+func sea_name(key := "") -> String:
+	return Items.sea(voyage["sea"] if key == "" else key)["name"]
+
+
+func sea_open(key: String) -> bool:
+	return voyage["seas"].has(key)
+
+
+## 世界海图上点「起航」：没去过的洲先付钱解锁；航程进度照旧累计（换航区不清零）。返回空串=成功，否则是原因
+func sail_to(key: String) -> String:
+	var s := Items.sea(key)
+	if not s["open"]:
+		return "%s的航线还在绘制中，敬请期待" % s["name"]
+	if key == voyage["sea"]:
+		return "已经在%s了" % s["name"]
+	if not sea_open(key):
+		if not spend(int(s["price"])):
+			return "金币不够，前往%s要 %s" % [s["name"], Items.fmt(int(s["price"]))]
+		voyage["seas"].append(key)
+	voyage["sea"] = key
+	sea_changed.emit()
+	voyage_changed.emit()
+	save()
+	return ""
 
 
 func voyage_progress() -> float:
@@ -590,7 +633,8 @@ func salvage(force_extra := false) -> Dictionary:
 	if force_extra or randf() < Items.extra_chance(int(voyage["luck"])):
 		var r := randf()
 		if r < 0.6:
-			var pool: Array = AnimalDB.list.filter(func(a): return a["continent"] == Items.SEA_CONT)
+			var cont: String = cur_sea()["name"]
+			var pool: Array = AnimalDB.list.filter(func(a): return a["continent"] == cont)
 			if randf() < 0.2:
 				pool = AnimalDB.list.filter(func(a): return a["continent"] == "萌宠")
 			var id: String = pool[randi() % pool.size()]["id"]
@@ -634,7 +678,7 @@ func new_game() -> void:
 	registered = {}
 	adopt_count = {}
 	test_all_species = false
-	voyage = {"leg": 0, "dist": 0.0, "eng": 1, "radar": 1, "luck": 1}
+	voyage = {"leg": 0, "dist": 0.0, "eng": 1, "radar": 1, "luck": 1, "sea": Items.START_SEA, "seas": [Items.START_SEA]}
 	_next_uid = 1
 	_next_did = 1
 	for a in AnimalDB.list:
@@ -685,8 +729,13 @@ func load_save() -> void:
 	adopt_count = d["adopt_count"]
 	test_all_species = bool(d.get("test_all_species", false))
 	if d.has("voyage"):
-		for k in voyage:
-			voyage[k] = int(d["voyage"][k]) if k != "dist" else float(d["voyage"][k])
+		var dv: Dictionary = d["voyage"]
+		for k in ["leg", "eng", "radar", "luck"]:
+			voyage[k] = int(dv[k])
+		voyage["dist"] = float(dv["dist"])
+		if dv.get("sea") is String:        # 12-07 世界海图改成按洲之前的档没有航区（或记的是亚洲海湾序号），从亚洲起步
+			voyage["sea"] = dv["sea"]
+			voyage["seas"] = dv["seas"]
 	_next_uid = int(d["next_uid"])
 	_next_did = int(d["next_did"])
 	_offline(Time.get_unix_time_from_system() - float(d["t"]))

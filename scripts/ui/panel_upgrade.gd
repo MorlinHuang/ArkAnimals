@@ -13,6 +13,10 @@ func _title() -> String:
 	return "方舟升级"
 
 
+func _icon() -> String:
+	return "tools"
+
+
 func _build_body(v: VBoxContainer) -> void:
 	cards = HBoxContainer.new()
 	cards.add_theme_constant_override("separation", 4)
@@ -34,7 +38,7 @@ func _card(k: String) -> void:
 	var lv := int(Game.voyage[k])
 	var maxed := lv >= int(u["max"])
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", Kit.tex_box("chip", 1, 4, 4))
+	p.add_theme_stylebox_override("panel", Kit.tex_box("chip", 4, 4))
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cards.add_child(p)
 	var v := VBoxContainer.new()
@@ -69,7 +73,7 @@ func _card(k: String) -> void:
 	else:
 		var price := Game.upgrade_price(k)
 		var b := Kit.btn(Items.fmt(price), "coin", 0, 20)
-		b.add_theme_stylebox_override("normal", Kit.tex_box("btn_sel", 4, 5, 3))
+		b.add_theme_stylebox_override("normal", Kit.tex_box("btn_sel", 5, 3))
 		b.add_theme_color_override("font_color", Kit.CREAM if Game.coins >= price else Kit.GOLD)
 		b.tooltip_text = "升级要 %s 金币" % Items.fmt(price)
 		b.pressed.connect(_on_up.bind(k))

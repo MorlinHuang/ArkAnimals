@@ -7,7 +7,7 @@ const Items := preload("res://scripts/items.gd")
 
 var hud
 var panel_size := Vector2(528, 196)   # 子类可改；面板贴右侧页签左边放
-var title_label: Label
+var title_plaque: PanelContainer
 var subs: Dictionary = {}
 var sub := ""
 var body: HBoxContainer
@@ -22,6 +22,10 @@ var _dirty := false
 
 # ---- 子类覆盖 ----
 func _title() -> String:
+	return ""
+
+
+func _icon() -> String:         # 标题牌上的图标
 	return ""
 
 
@@ -41,11 +45,6 @@ func build() -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 2)
 	v.add_child(head)
-	title_label = Kit.label(_title())
-	head.add_child(title_label)
-	var sp := Control.new()
-	sp.custom_minimum_size.x = 6
-	head.add_child(sp)
 	var sg := ButtonGroup.new()
 	for s in _subs():
 		var b := Kit.btn(s[1], s[2], 0, 18)
@@ -56,13 +55,10 @@ func build() -> void:
 			refresh())
 		subs[s[0]] = b
 		head.add_child(b)
-	var fill := Control.new()
-	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(fill)
-	var x := Kit.btn("关闭", "", 0, 18)
-	x.pressed.connect(func(): hud.open_panel(""))
-	head.add_child(x)
+	if _subs().is_empty():
+		head.custom_minimum_size.y = 8     # 给标题牌让出位置
 	_build_body(v)
+	_build_title()
 	if _subs().size() > 0:
 		show_sub(_subs()[0][0])
 	for sig in [Game.coins_changed, Game.animals_changed, Game.inventory_changed, Game.cabins_changed, Game.cabin_changed]:
@@ -70,6 +66,28 @@ func build() -> void:
 	visibility_changed.connect(func():
 		if visible and _dirty:
 			refresh())
+
+
+## 标题牌压在上框中间、圆形关闭钮压在右上角（照设计稿）。
+## 面板本身是容器、会把子节点铺满，所以挂在一个不占位的层上自己摆位置。
+func _build_title() -> void:
+	var over := Control.new()
+	over.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	over.top_level = true
+	add_child(over)
+	title_plaque = Kit.plaque(_title(), _icon())
+	over.add_child(title_plaque)
+	var x := Kit.close_btn()
+	x.pressed.connect(func(): hud.open_panel(""))
+	over.add_child(x)
+	var place := func():
+		over.global_position = global_position
+		var ps := title_plaque.get_combined_minimum_size()
+		title_plaque.size = ps
+		title_plaque.position = Vector2(round((size.x - ps.x) / 2.0), -4)
+		x.position = Vector2(size.x - 13, -4)
+	place.call()
+	item_rect_changed.connect(place)
 
 
 func _build_body(v: VBoxContainer) -> void:
@@ -177,7 +195,7 @@ func filters(items: Array, cur: String, cb: Callable) -> void:
 		b.button_group = g
 		b.button_pressed = it == cur
 		for st in [["normal", "btn"], ["hover", "btn_hover"], ["pressed", "btn_sel"], ["hover_pressed", "btn_sel"]]:
-			b.add_theme_stylebox_override(st[0], Kit.tex_box(st[1], 4, 3, 3))
+			b.add_theme_stylebox_override(st[0], Kit.tex_box(st[1], 3, 3))
 		b.pressed.connect(cb.bind(it))
 		filter_row.add_child(b)
 

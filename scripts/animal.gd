@@ -1,9 +1,13 @@
 extends Node2D
 ## 船舱里的一只动物。原点在脚底中心。数据记录 e 与 Game.animals 里是同一个字典。
 ## 动作：待机/走路/去吃饭/吃饭/睡觉/生病/离开。
-## 走路有帧图集的播帧（assets/kit/walk），没有的用静态图每步上下 1 格代替；吃饭、睡觉暂用静态图代替（草图）。
+## 走路播帧图集（assets/kit/walk，57 种都有；水里游的同样播帧，另加上下浮动），缺图集的用静态图每步上下 1 格代替；吃饭暂用静态图代替（草图）。
+## 待机动作（assets/kit/idle）：站着时随机做小动作、招牌行为，或换成休息姿势歇一会儿；夜里睡觉用休息姿势。没有素材的照旧用静态图。
+## 撒娇动作（assets/kit/cute/<id>）：被点到、被摸到时立即播一遍，原来在做的事（走路、吃饭、发呆）先停住，播完接着做；
+##   正在播时再点只冒爱心不重播；睡着、生病时或没有素材的，照旧原地小跳一下。
+## 静态图和走路帧都是 2 倍像素，缩到一半显示，占地仍是逻辑尺寸 w×h。
 
-enum S { IDLE, WALK, TO_FOOD, EAT, SLEEP, SICK, LEAVE }
+enum S { IDLE, WALK, TO_FOOD, EAT, SLEEP, SICK, LEAVE, CUTE }   # CUTE 只在 _process 里当“停住”用，state 不会等于它
 
 const Items := preload("res://scripts/items.gd")
 const ICON_PLUS := preload("res://assets/kit/icons/plus.png")
@@ -21,6 +25,8 @@ var face_left := true
 var swim := false
 var w := 0
 var h := 0
+var tw := 0
+var th := 0
 var pos_f := Vector2.ZERO
 var anim_t := 0.0
 var hop_t := -1.0
@@ -28,6 +34,16 @@ var _fade_in := 0.0
 var rush := 1.0
 var moving_left := true
 var walk: Dictionary = {}
+var idle: Dictionary = {}
+var act: Dictionary = {}   # 正在播的待机动作，空 = 没在播
+var act_t := 0.0
+var act_phase := 0        # 0 正放 1 保持休息姿势 2 倒放回站姿
+var act_hold := 0.0
+var act_i := 0
+var cute: Dictionary = {}  # 撒娇动作图集，空 = 没有素材
+var cute_t := -1.0        # 撒娇播到第几秒，负数 = 没在播
+var shown: Dictionary = {} # 此刻画的是哪个图集的哪一帧（点击判定用），空 = 静态图
+var shown_i := 0
 var bowl = null          # 正在去吃/正在吃的食盆
 var _zzz_t := 0.0
 var _crumb_t := 0.0
@@ -40,10 +56,14 @@ func setup(_e: Dictionary, _cabin) -> void:
 	cabin = _cabin
 	w = data["w"]
 	h = data["h"]
+	tw = data["tw"]
+	th = data["th"]
 	speed = data["speed"] * randf_range(0.85, 1.15)
 	face_left = data["face"] == "left"
 	swim = data["move"] == "swim"
 	walk = AnimalDB.walk(e["id"])
+	idle = AnimalDB.idle(e["id"])
+	cute = AnimalDB.cute(e["id"])
 
 
 func _ready() -> void:
@@ -63,7 +83,7 @@ func place_random() -> void:
 
 
 func enter_from_door() -> void:
-	pos_f = Vector2(cabin.DOOR_X, randi_range(cabin.FLOOR_TOP, cabin.FLOOR_BOT))
+	pos_f = Vector2(cabin.door_x, randi_range(cabin.FLOOR_TOP, cabin.FLOOR_BOT))
 	position = pos_f.round()
 	modulate.a = 0.0
 	_fade_in = 0.4
@@ -75,12 +95,27 @@ func enter_from_door() -> void:
 func leave() -> void:
 	rush = 3.0
 	bowl = null
-	_walk_to(Vector2(cabin.DOOR_X, pos_f.y), S.LEAVE)
+	_walk_to(Vector2(cabin.door_x, pos_f.y), S.LEAVE)
 
 
 func pet() -> void:
-	hop_t = 0.0
 	cabin.spawn_fx("heart", pos_f + Vector2(0, -h - 4))
+	if cute.is_empty() or state in [S.SLEEP, S.SICK, S.LEAVE]:
+		hop_t = 0.0
+	elif cute_t < 0.0:
+		act = {}          # 正在做的待机动作直接收掉，撒娇从站姿开始
+		cute_t = 0.0
+		_show_frame(cute, 0)
+
+
+## 房间变窄了：站在新右墙外面的挪回来；正往门口走的改走新门的位置
+func fit_room() -> void:
+	if state == S.LEAVE:
+		target.x = cabin.door_x
+		return
+	var lim: float = cabin.x_max - w / 2
+	pos_f.x = minf(pos_f.x, lim)
+	target.x = minf(target.x, lim)
 
 
 ## 舱里放了新食盆：饿的、醒着的马上过去
@@ -93,19 +128,27 @@ func head_pos() -> Vector2:
 	return pos_f + Vector2(0, -h + spr.position.y)
 
 
+## 点中的是不是此刻画出来的那一帧的不透明像素（走路、待机、撒娇时按当前帧算，不按静态图）
 func hit_test(p: Vector2) -> bool:
-	var px := int(floor(p.x - position.x + w / 2))
-	var py := int(floor(p.y - position.y - spr.position.y + h))
-	if spr.flip_h and not spr.region_enabled:
-		px = w - 1 - px
-	elif spr.region_enabled and moving_left != face_left:
-		px = w - 1 - px
-	return AnimalDB.opaque_at(e["id"], px, py)
+	var k := 1.0 / AnimalDB.ART_SCALE
+	var lx := int(floor((p.x - position.x) * k))
+	var ly := int(floor((p.y - position.y - spr.position.y) * k))
+	if shown.is_empty():
+		var px := lx + tw / 2
+		if moving_left != face_left:
+			px = tw - 1 - px
+		return AnimalDB.opaque_at(e["id"], px, ly + th)
+	var r: Rect2 = shown["frames"][shown_i][0]
+	var fx := lx - int(spr.offset.x)
+	if spr.flip_h:
+		fx = int(r.size.x) - 1 - fx
+	return AnimalDB.frame_opaque_at(shown, shown_i, fx, ly - int(spr.offset.y))
 
 
 # ---------------- 状态 ----------------
 func _decide() -> void:
 	bowl = null
+	act = {}
 	if e["sick"]:
 		state = S.SICK
 		timer = 2.0
@@ -115,6 +158,8 @@ func _decide() -> void:
 		state = S.SLEEP
 		timer = randf_range(20.0, 60.0)
 		_show_static()
+		if idle.has("jing"):
+			_start_act("jing", 1e9)
 		return
 	if float(e["full"]) < 80.0:
 		var b = _find_bowl()
@@ -122,13 +167,14 @@ func _decide() -> void:
 			bowl = b
 			var side := -1.0 if pos_f.x < float(b["x"]) else 1.0
 			var t := Vector2(float(b["x"]) + side * (w / 2 + 3), float(b["y"]) + randi_range(-1, 1))
-			t.x = clamp(t.x, cabin.X_MIN + w / 2, cabin.X_MAX - w / 2)
+			t.x = clamp(t.x, cabin.X_MIN + w / 2, cabin.x_max - w / 2)
 			rush = 1.6
 			_walk_to(t, S.TO_FOOD)
 			return
 	state = S.IDLE
 	timer = randf_range(1.5, 5.0)
 	_show_static()
+	_pick_idle_act()
 
 
 func _find_bowl():
@@ -144,6 +190,7 @@ func _find_bowl():
 
 
 func _walk_to(t: Vector2, st: S) -> void:
+	act = {}
 	state = st
 	target = t
 	moving_left = t.x < pos_f.x
@@ -153,7 +200,7 @@ func _wander() -> void:
 	if randf() < 0.7:
 		var dx := randf_range(40.0, 260.0) * (-1.0 if randf() < 0.5 else 1.0)
 		var t: Vector2 = cabin.random_floor_point(w / 2)
-		t.x = clamp(pos_f.x + dx, cabin.X_MIN + w / 2, cabin.X_MAX - w / 2)
+		t.x = clamp(pos_f.x + dx, cabin.X_MIN + w / 2, cabin.x_max - w / 2)
 		_walk_to(t, S.WALK)
 	else:
 		moving_left = randf() < 0.5
@@ -164,21 +211,28 @@ func _wander() -> void:
 func _show_static() -> void:
 	if spr == null:
 		return
+	shown = {}
 	spr.texture = AnimalDB.tex(e["id"])
 	spr.region_enabled = false
-	spr.offset = Vector2(-(w / 2), -h)
+	spr.scale = Vector2.ONE * AnimalDB.ART_SCALE
+	spr.offset = Vector2(-(tw / 2), -th)
 	spr.flip_h = moving_left != face_left
 
 
 func _show_walk(t: float) -> void:
-	var frames: Array = walk["frames"]
-	var i := int(t * float(walk["fps"])) % frames.size()
-	var r: Rect2 = frames[i][0]
-	var off: Vector2 = (frames[i][1] - walk["anchor"]).round()
-	spr.texture = walk["tex"]
+	_show_frame(walk, int(t * float(walk["fps"])) % (walk["frames"] as Array).size())
+
+
+## 图集里的一帧。帧都是朝左画的，朝右时水平翻转。
+func _show_frame(a: Dictionary, i: int) -> void:
+	var r: Rect2 = a["frames"][i][0]
+	var off: Vector2 = (a["frames"][i][1] - a["anchor"]).round()
+	shown = a
+	shown_i = i
+	spr.texture = a["tex"]
 	spr.region_enabled = true
+	spr.scale = Vector2.ONE * AnimalDB.ART_SCALE
 	spr.region_rect = r
-	# 走路帧都是朝左画的
 	if moving_left:
 		spr.flip_h = false
 		spr.offset = off
@@ -187,19 +241,114 @@ func _show_walk(t: float) -> void:
 		spr.offset = Vector2(-off.x - r.size.x, off.y)
 
 
+# ---------------- 待机动作 ----------------
+## 站着发呆时：四成做个小动作或招牌行为，两成换成休息姿势歇 6～14 秒，其余就站着
+func _pick_idle_act() -> void:
+	var r := randf()
+	if r < 0.2 and idle.has("jing"):
+		_start_act("jing", randf_range(6.0, 14.0))
+	elif r < 0.6:
+		var pool: Array[String] = []
+		if idle.has("dong"):
+			pool.append_array(["dong", "dong"])
+		if idle.has("te"):
+			pool.append("te")
+		if not pool.is_empty():
+			_start_act(pool.pick_random(), 0.0)
+
+
+func _start_act(k: String, hold: float) -> void:
+	act = idle[k]
+	act_t = 0.0
+	act_phase = 0
+	act_hold = hold
+	act_i = 0
+
+
+## 休息姿势的最后一帧进入段；一次性动作就是最后一帧
+func _act_top() -> int:
+	return int(act["enter"]) if act["kind"] == "rest" else (act["frames"] as Array).size() - 1
+
+
+## 让正在播的动作倒放回站姿（休息够了、天亮了）
+func _act_exit() -> void:
+	if act.is_empty() or act_phase == 2:
+		return
+	act_t = float(_act_top() - mini(act_i, _act_top())) / float(act["fps"])
+	act_phase = 2
+
+
+func _end_act() -> void:
+	act = {}
+	_show_static()
+	if state == S.SLEEP:
+		_decide()
+
+
+func _tick_act(delta: float) -> void:
+	var n: int = (act["frames"] as Array).size()
+	var fps: float = act["fps"]
+	var top := _act_top()
+	act_t += delta
+	match act_phase:
+		0:
+			act_i = int(act_t * fps)
+			if act_i >= top:
+				act_i = top
+				if act["kind"] == "once":
+					_end_act()
+					return
+				act_phase = 1 if act["kind"] == "rest" else 2
+				act_t = 0.0
+		1:
+			# 保持段来回慢放，看起来在呼吸
+			var span := n - 1 - top
+			if span > 0:
+				var p := int(act_t * 4.0) % (span * 2)
+				act_i = top + (p if p <= span else span * 2 - p)
+			act_hold -= delta
+			if act_hold <= 0.0:
+				act_i = top
+				act_phase = 2
+				act_t = 0.0
+		2:
+			act_i = top - int(act_t * fps)
+			if act_i <= 0:
+				_end_act()
+				return
+	_show_frame(act, act_i)
+
+
+# ---------------- 撒娇 ----------------
+## 播一遍撒娇帧；播完回静态图，下一帧起原来的状态接着走
+func _tick_cute(delta: float) -> void:
+	cute_t += delta
+	var i := int(cute_t * float(cute["fps"]))
+	if i >= (cute["frames"] as Array).size():
+		cute_t = -1.0
+		_show_static()
+	else:
+		_show_frame(cute, i)
+
+
 func _process(delta: float) -> void:
 	anim_t += delta
 	if _fade_in > 0.0:
 		_fade_in = max(0.0, _fade_in - delta)
 		modulate.a = 1.0 - _fade_in / 0.4
 	var bob := 0
-	match state:
+	if cute_t >= 0.0:
+		_tick_cute(delta)
+	match (S.CUTE if cute_t >= 0.0 else state):   # 撒娇时原状态整个停住：不走、不计时、不换图
 		S.IDLE:
-			timer -= delta
-			bob = -1 if fmod(anim_t, 1.8) < 0.9 else 0
+			if act.is_empty():
+				timer -= delta
+				bob = -1 if fmod(anim_t, 1.8) < 0.9 else 0
+			else:
+				_tick_act(delta)
 			if e["sick"]:
 				_decide()
-			elif timer <= 0.0:
+			elif act.is_empty() and timer <= 0.0:
 				_wander()
 		S.SICK:
 			bob = 1
@@ -209,12 +358,18 @@ func _process(delta: float) -> void:
 				_decide()
 		S.SLEEP:
 			timer -= delta
-			_zzz_t -= delta
-			if _zzz_t <= 0.0:
-				_zzz_t = 1.8
-				cabin.spawn_fx("zzz", pos_f + Vector2(w / 3 * (-1 if moving_left else 1), -h + 4))
-			if timer <= 0.0 or not Game.is_night() or e["sick"]:
-				_decide()
+			if not act.is_empty():
+				_tick_act(delta)   # 倒放完会自己 _decide()
+			if state == S.SLEEP:
+				_zzz_t -= delta
+				if _zzz_t <= 0.0 and (act.is_empty() or act_phase == 1):
+					_zzz_t = 1.8
+					cabin.spawn_fx("zzz", pos_f + Vector2(w / 3 * (-1 if moving_left else 1), -h + 4))
+				if timer <= 0.0 or not Game.is_night() or e["sick"]:
+					if act.is_empty() or e["sick"]:
+						_decide()
+					else:
+						_act_exit()
 		S.EAT:
 			timer -= delta
 			bob = 1 if fmod(anim_t, 0.5) < 0.25 else 0
@@ -254,7 +409,7 @@ func _process(delta: float) -> void:
 				else:
 					pos_f += d.normalized() * step
 					moving_left = d.x < 0.0
-					if walk.is_empty() or swim:
+					if walk.is_empty():
 						_show_static()
 						var step_len := 0.32 * 16.0 / (speed * rush)
 						bob = -1 if fmod(anim_t, step_len) < step_len * 0.5 else 0

@@ -26,10 +26,28 @@ const CABIN_BY_VOYAGE := [1, 2, 3, 4]
 
 # ---------- 航行 ----------
 const LEG_SECONDS := 1800.0       # 一段航区 30 分钟（游戏开着就一直在开，关着也算，最多补 24 小时）
-const SEA_CONT := "亚洲"          # 目前只有亚洲海域的卷轴素材
-const SEAS := ["椰子湾", "长城湾", "竹林湾", "樱花湾"]
-const FUJI_LEG := 0               # 富士山只在这一段航区出现一次
-const FUJI_AT := 40.0             # 进入航区 40 秒后从左边远处迎面出现
+## 世界海图：极地冰化、海面上涨，五大洲都被淹掉一圈。每个洲一片航区、一种主题色。
+## 亚洲是起点（免费）；其他四洲首次前往要付金币，之后免费来回。
+## key 是素材目录名 assets/voyage/<key>/，也是存档里记的航区名；open=false 的洲海图上能看到但去不了（现在五洲都画好了）。
+## pos = 名牌中心在海图（440×230）上的位置
+const SEAS := [
+	{"key": "asia", "name": "亚洲", "col": Color8(236, 112, 120), "open": true, "pos": Vector2(318, 80), "price": 0, "see": "富士山、长城、樱花"},
+	{"key": "europe", "name": "欧洲", "col": Color8(150, 124, 220), "open": true, "pos": Vector2(214, 32), "price": 5000, "see": "风车、城堡、运河"},
+	{"key": "africa", "name": "非洲", "col": Color8(240, 190, 72), "open": true, "pos": Vector2(196, 122), "price": 15000, "see": "被淹的撒哈拉、金字塔、金合欢树"},
+	{"key": "america", "name": "美洲", "col": Color8(110, 170, 90), "open": true, "pos": Vector2(92, 92), "price": 40000, "see": "雨林、神庙、海盗港"},
+	{"key": "oceania", "name": "澳洲", "col": Color8(204, 100, 70), "open": true, "pos": Vector2(372, 146), "price": 80000, "see": "红土巨石、珊瑚礁、桉树"},
+]
+const START_SEA := "asia"
+
+
+static func sea(key: String) -> Dictionary:
+	for s in SEAS:
+		if s["key"] == key:
+			return s
+	return {}
+
+
+const LANDMARK_AT := 40.0         # 每段航程开头、或刚开进一个洲 40 秒后，当地地标从左边远处迎面出现
 const FLOAT_KINDS := {"crate": "木箱", "barrel": "浮桶", "bottle": "漂流瓶"}
 const QUALITY := [["白色", Color8(236, 226, 206)], ["绿色", Color8(96, 146, 80)], ["蓝色", Color8(80, 130, 200)],
 	["紫色", Color8(150, 90, 190)], ["橙色", Color8(230, 140, 50)]]

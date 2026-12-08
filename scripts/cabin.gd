@@ -10,6 +10,7 @@ signal message(text)
 const Items := preload("res://scripts/items.gd")
 const AnimalScript := preload("res://scripts/animal.gd")
 const FxScript := preload("res://scripts/fx.gd")
+const Bg := preload("res://scripts/cabin_bg.gd")
 const BOWL_TEX := preload("res://assets/kit/food/bowl.png")
 const COIN_ROWS := ["..kkk..", ".kllgk.", "kllggdk", "klgggdk", "kgggddk", ".kgddk.", "..kkk.."]
 const COIN_COL := {"k": Color8(122, 74, 22), "l": Color8(255, 236, 140), "g": Color8(236, 186, 64), "d": Color8(196, 136, 40)}
@@ -18,8 +19,11 @@ const COIN_COL := {"k": Color8(122, 74, 22), "l": Color8(255, 236, 140), "g": Co
 const FLOOR_TOP := 192
 const FLOOR_BOT := 214
 const X_MIN := 6
-const X_MAX := 954
-const DOOR_X := 911
+const ROOM_H := 228          # 房间图（窗景、地板、原墙）的高度；整个船舱贴画面底边，上面多出来的由加高的墙补
+const WALL_EXTRA := 62       # assets/kit/cabin/wall_*.png 比房间图高出的行数（往上加了木板墙和横梁）
+
+var x_max := 954             # 右边界和舱门跟着窗口宽度走（_fit_room 维护）
+var door_x := 911
 
 var mode := "normal"        # normal / feed / pet
 var locked := false
@@ -35,6 +39,7 @@ var animals: Dictionary = {}   # uid -> 动物节点
 var _shown := -1
 var _shown_bg := -1
 var _shown_floor := -1
+var _shown_w := -1
 var _rub := 0.0
 var _rub_warned := false
 var _night_k := 0.0
@@ -52,9 +57,17 @@ func _ready() -> void:
 	Game.cabin_changed.connect(_sync)
 	Game.poop_added.connect(_on_poop_added)
 	Game.coin_dropped.connect(_on_coin_dropped)
+	Game.view_resized.connect(_sync)
+	Game.view_resized.connect(_place_room)
+	_place_room()
 	Game.pos_of = func(uid: int):
 		return animals[uid].pos_f if animals.has(uid) and is_instance_valid(animals[uid]) else null
 	_sync()
+
+
+func _place_room() -> void:
+	position.y = Game.view_h - ROOM_H
+	bg_wall.position.y = -WALL_EXTRA
 
 
 func _bg_sprite() -> Sprite2D:
@@ -67,6 +80,7 @@ func _bg_sprite() -> Sprite2D:
 # ---------------- 同步 ----------------
 func _sync() -> void:
 	var c: Dictionary = Game.cabin()
+	_fit_room(c)
 	if _shown != Game.cur_cabin:
 		var first := _shown < 0
 		_shown = Game.cur_cabin
@@ -90,17 +104,32 @@ func _sync() -> void:
 				if is_instance_valid(animals[uid]):
 					animals[uid].leave()
 				animals.erase(uid)
-	if _shown_bg != int(c["bg"]):
+	var resized := _shown_w != Game.view_w
+	_shown_w = Game.view_w
+	if resized or _shown_bg != int(c["bg"]):
 		_shown_bg = int(c["bg"])
-		bg_view.texture = load("res://assets/kit/cabin/view_%d.png" % _shown_bg)
-		bg_wall.texture = load("res://assets/kit/cabin/wall_%d.png" % _shown_bg)
-	if _shown_floor != int(c["floor"]):
+		bg_view.texture = Bg.widen(load("res://assets/kit/cabin/view_%d.png" % _shown_bg), _shown_w, false)
+		bg_wall.texture = Bg.widen(load("res://assets/kit/cabin/wall_%d.png" % _shown_bg), _shown_w, true, WALL_EXTRA)
+	if resized or _shown_floor != int(c["floor"]):
 		_shown_floor = int(c["floor"])
-		bg_floor.texture = load("res://assets/kit/cabin/floor_%d.png" % _shown_floor)
+		bg_floor.texture = Bg.widen(load("res://assets/kit/cabin/floor_%d.png" % _shown_floor), _shown_w, false)
 	_sync_decor()
 	refresh_bowls()
 	_sync_poops()
 	_sync_coins()
+
+
+## 房间宽度跟窗口走。窗口变窄时，把落在新右墙外面的动物、装饰、食盆、便便、金币挪回屋里。
+func _fit_room(c: Dictionary) -> void:
+	x_max = Game.view_w - 6
+	door_x = Game.view_w - 49
+	for key in ["decor", "bowls", "poops", "coins"]:
+		for d in c[key]:
+			if float(d["x"]) > x_max - 10:
+				d["x"] = x_max - 10
+	for a in animals.values():
+		if is_instance_valid(a):
+			a.fit_room()
 
 
 func _make(e: Dictionary, enter: bool) -> void:
@@ -265,7 +294,7 @@ func _pick_coin_at(p: Vector2):
 
 # ---------------- 工具 ----------------
 func random_floor_point(half_w: int) -> Vector2:
-	return Vector2(randi_range(X_MIN + half_w, X_MAX - half_w), randi_range(FLOOR_TOP, FLOOR_BOT))
+	return Vector2(randi_range(X_MIN + half_w, x_max - half_w), randi_range(FLOOR_TOP, FLOOR_BOT))
 
 
 func spawn_fx(kind: String, at: Vector2, text := "") -> void:
@@ -290,7 +319,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var p: Vector2 = make_input_local(event).position
 		if moving_decor:
-			moving_decor.position = Vector2(clampf(round(p.x), X_MIN + 8, X_MAX - 8), clampf(round(p.y), FLOOR_TOP, FLOOR_BOT))
+			moving_decor.position = Vector2(clampf(round(p.x), X_MIN + 8, x_max - 8), clampf(round(p.y), FLOOR_TOP, FLOOR_BOT))
 		elif mode == "pet" and not locked and (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 			var a = _pick(p)
 			if a:
@@ -343,7 +372,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if mode == "feed":
-		var at := Vector2(clampf(p.x, X_MIN + 10, X_MAX - 10), clampf(p.y, FLOOR_TOP, FLOOR_BOT))
+		var at := Vector2(clampf(p.x, X_MIN + 10, x_max - 10), clampf(p.y, FLOOR_TOP, FLOOR_BOT))
 		if Game.cur_food == "medicine":
 			message.emit("药要点生病的动物喂，先在食物里选别的")
 		elif Game.drop_bowl(at).is_empty():
