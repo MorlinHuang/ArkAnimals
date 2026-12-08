@@ -1,5 +1,7 @@
 extends Node2D
-## 船舱内景：窗景→墙面→地板三层背景（随生态环境切换）+ 按脚底 y 排序的动物/装饰/食盆/便便/金币层 + 特效层。
+## 船舱内景：墙面 + 地面两层背景（各自在生态环境里换）+ 按脚底 y 排序的动物/装饰/食盆/便便/金币层 + 特效层。
+## 画面上半是墙、下半是地面；墙和地面都是能左右平铺的瓦片，窗口多宽就铺多宽。
+## 墙上的窗是挖空的，后面垫着航行画面（见 hud.show_view），窗里看到的就是当前航线的景色。
 ## 动物产的金币从身上掉到地板，点一下才进账。
 ## 和 Game 的当前舱数据同步：放入的动物从门口走进来，收回的走回门口；切舱时整间重建。
 
@@ -10,27 +12,27 @@ signal message(text)
 const Items := preload("res://scripts/items.gd")
 const AnimalScript := preload("res://scripts/animal.gd")
 const FxScript := preload("res://scripts/fx.gd")
-const Bg := preload("res://scripts/cabin_bg.gd")
 const BOWL_TEX := preload("res://assets/kit/food/bowl.png")
 const COIN_ROWS := ["..kkk..", ".kllgk.", "kllggdk", "klgggdk", "kgggddk", ".kgddk.", "..kkk.."]
 const COIN_COL := {"k": Color8(122, 74, 22), "l": Color8(255, 236, 140), "g": Color8(236, 186, 64), "d": Color8(196, 136, 40)}
 
-# 地板范围（assets/kit/cabin：墙地交界 186 行，地板到 219 行，下面是船梁）
-const FLOOR_TOP := 192
-const FLOOR_BOT := 214
+# 房间 290 高贴画面底边：墙 0～WALL_H，地面 WALL_H～ROOM_H（瓦片在 assets/kit/cabin，由云桌面 scene/cabin2/tools/cut.py 切）
+const ROOM_H := 290
+const WALL_H := 145
+const FLOOR_TOP := Items.FLOOR_TOP     # 动物、装饰、食盆、金币脚底能到的范围
+const FLOOR_BOT := Items.FLOOR_BOT
 const X_MIN := 6
-const ROOM_H := 228          # 房间图（窗景、地板、原墙）的高度；整个船舱贴画面底边，上面多出来的由加高的墙补
-const WALL_EXTRA := 62       # assets/kit/cabin/wall_*.png 比房间图高出的行数（往上加了木板墙和横梁）
+const DOOR_OUT := 40                   # 动物从画面右边外面走进来、走出去
 
-var x_max := 954             # 右边界和舱门跟着窗口宽度走（_fit_room 维护）
-var door_x := 911
+var x_max := 954             # 右边界跟着窗口宽度走（_fit_room 维护）
+var door_x := 1000           # 动物进出的位置：画面右边外面
 
 var mode := "normal"        # normal / feed / pet
 var locked := false
 var eco_edit := false       # 生态环境面板开着时才能点选装饰
 var moving_decor = null     # 正在移动的装饰节点
 
-var bg_view: Sprite2D
+var bg_top: Sprite2D         # 窗口比房间高时，墙顶那一行往上拉满
 var bg_wall: Sprite2D
 var bg_floor: Sprite2D
 var layer: Node2D
@@ -46,7 +48,7 @@ var _night_k := 0.0
 
 
 func _ready() -> void:
-	bg_view = _bg_sprite()
+	bg_top = _bg_sprite()
 	bg_wall = _bg_sprite()
 	bg_floor = _bg_sprite()
 	layer = Node2D.new()
@@ -67,12 +69,16 @@ func _ready() -> void:
 
 func _place_room() -> void:
 	position.y = Game.view_h - ROOM_H
-	bg_wall.position.y = -WALL_EXTRA
+	bg_floor.position.y = WALL_H
+	bg_top.position.y = -position.y
+	bg_top.scale.y = maxf(position.y, 0.0)
 
 
 func _bg_sprite() -> Sprite2D:
 	var s := Sprite2D.new()
 	s.centered = false
+	s.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	s.region_enabled = true
 	add_child(s)
 	return s
 
@@ -80,7 +86,7 @@ func _bg_sprite() -> Sprite2D:
 # ---------------- 同步 ----------------
 func _sync() -> void:
 	var c: Dictionary = Game.cabin()
-	_fit_room(c)
+	_fit_room(c, _shown_w != Game.view_w)
 	if _shown != Game.cur_cabin:
 		var first := _shown < 0
 		_shown = Game.cur_cabin
@@ -108,28 +114,32 @@ func _sync() -> void:
 	_shown_w = Game.view_w
 	if resized or _shown_bg != int(c["bg"]):
 		_shown_bg = int(c["bg"])
-		bg_view.texture = Bg.widen(load("res://assets/kit/cabin/view_%d.png" % _shown_bg), _shown_w, false)
-		bg_wall.texture = Bg.widen(load("res://assets/kit/cabin/wall_%d.png" % _shown_bg), _shown_w, true, WALL_EXTRA)
+		bg_wall.texture = load("res://assets/kit/cabin/wall_%d.png" % _shown_bg)
+		bg_wall.region_rect = Rect2(0, 0, _shown_w, WALL_H)
+		bg_top.texture = bg_wall.texture
+		bg_top.region_rect = Rect2(0, 0, _shown_w, 1)
 	if resized or _shown_floor != int(c["floor"]):
 		_shown_floor = int(c["floor"])
-		bg_floor.texture = Bg.widen(load("res://assets/kit/cabin/floor_%d.png" % _shown_floor), _shown_w, false)
+		bg_floor.texture = load("res://assets/kit/cabin/floor_%d.png" % _shown_floor)
+		bg_floor.region_rect = Rect2(0, 0, _shown_w, ROOM_H - WALL_H)
 	_sync_decor()
 	refresh_bowls()
 	_sync_poops()
 	_sync_coins()
 
 
-## 房间宽度跟窗口走。窗口变窄时，把落在新右墙外面的动物、装饰、食盆、便便、金币挪回屋里。
-func _fit_room(c: Dictionary) -> void:
+## 房间宽度跟窗口走。窗口变窄时，把落在新右边界外面的动物、装饰、食盆、便便、金币挪回屋里。
+func _fit_room(c: Dictionary, resized: bool) -> void:
 	x_max = Game.view_w - 6
-	door_x = Game.view_w - 49
+	door_x = Game.view_w + DOOR_OUT
 	for key in ["decor", "bowls", "poops", "coins"]:
 		for d in c[key]:
 			if float(d["x"]) > x_max - 10:
 				d["x"] = x_max - 10
-	for a in animals.values():
-		if is_instance_valid(a):
-			a.fit_room()
+	if resized:
+		for a in animals.values():
+			if is_instance_valid(a):
+				a.fit_room()
 
 
 func _make(e: Dictionary, enter: bool) -> void:
@@ -312,6 +322,13 @@ func start_move_decor(n: Sprite2D) -> void:
 	moving_decor = n
 
 
+## 装饰能摆的高度范围（位置记的是图的底边中点）：挂墙的在墙上，其余在地面上
+func decor_y_range(id: String) -> Vector2i:
+	if Items.decor_on_wall(id):
+		return Vector2i(30, WALL_H - 10)
+	return Vector2i(FLOOR_TOP, FLOOR_BOT)
+
+
 # ---------------- 输入 ----------------
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
@@ -319,7 +336,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var p: Vector2 = make_input_local(event).position
 		if moving_decor:
-			moving_decor.position = Vector2(clampf(round(p.x), X_MIN + 8, x_max - 8), clampf(round(p.y), FLOOR_TOP, FLOOR_BOT))
+			var yr := decor_y_range(moving_decor.get_meta("d")["id"])
+			moving_decor.position = Vector2(clampf(round(p.x), X_MIN + 8, x_max - 8), clampf(round(p.y), yr.x, yr.y))
 		elif mode == "pet" and not locked and (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 			var a = _pick(p)
 			if a:
@@ -417,7 +435,7 @@ func _process(delta: float) -> void:
 	_night_k = move_toward(_night_k, tgt, delta * 0.5)
 	var k := _night_k
 	var col := Color(1, 1, 1).lerp(Color(0.55, 0.6, 0.85), k)
-	bg_view.modulate = col
+	bg_top.modulate = col
 	bg_wall.modulate = col
 	bg_floor.modulate = col
 	layer.modulate = Color(1, 1, 1).lerp(Color(0.7, 0.72, 0.9), k)

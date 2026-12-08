@@ -265,7 +265,7 @@ func show_view(v: String) -> void:
 	else:
 		catch_box.visible = false
 	cabin.visible = v == "cabin"
-	voyage.visible = v == "voyage"
+	voyage.peek = v == "cabin"       # 航行画面一直画着：船舱视图时垫在后面，从窗里透出去
 	plate.visible = v == "cabin"
 	bottom.visible = v == "cabin"
 	vplate.visible = v == "voyage"

@@ -1,14 +1,15 @@
 extends "res://scripts/ui/panel_base.gd"
-## 生态环境面板：背景（墙面 + 窗外景色，船舱样子不变）/ 地面 / 装饰。
+## 生态环境面板：墙面 / 地面 / 装饰，三样分开买、随意搭配。
 ## 背景、地面买一次所有舱都能用，每间舱各自选用；装饰买了进库存，摆进当前舱后点它可移动 / 翻转 / 收回。
 
-const WIN := Rect2i(137, 70, 70, 58)      # 色板截取：第一扇窗连窗框
-const FLR := Rect2i(300, 187, 70, 33)     # 色板截取：一段地板
-const CabinScript := preload("res://scripts/cabin.gd")
+const WIN := Vector2i(70, 58)             # 墙面色板：把墙瓦片缩一半，从左上角截这么大一块（能看到一扇窗）
+const FLR := Rect2i(0, 50, 70, 33)         # 地面色板：截地面瓦片左上角一块
+const SKY := Color8(150, 204, 236)        # 窗是挖空的，色板里垫一块天蓝
 
 var sel_bg := -1
 var sel_floor := -1
 var sel_decor := ""
+var decor_set := "舟"
 var _bg_sw: Dictionary = {}
 var _fl_sw: Dictionary = {}
 
@@ -22,7 +23,7 @@ func _icon() -> String:
 
 
 func _subs() -> Array:
-	return [["bg", "背景", "sprout"], ["floor", "地面", "tools"], ["decor", "装饰", "crate"]]
+	return [["bg", "墙面", "sprout"], ["floor", "地面", "tools"], ["decor", "装饰", "crate"]]
 
 
 func _fill() -> void:
@@ -30,7 +31,7 @@ func _fill() -> void:
 	clear(filter_row)
 	match sub:
 		"bg":
-			filter_row.add_child(Kit.label("只换墙面和窗外景色，每间舱各自选", Kit.MUTED))
+			filter_row.add_child(Kit.label("墙面买一次所有舱都能用，每间舱各自选", Kit.MUTED))
 			_fill_bg()
 		"floor":
 			filter_row.add_child(Kit.label("买一次所有舱都能用", Kit.MUTED))
@@ -43,13 +44,12 @@ func _fill() -> void:
 # ---- 色板（运行时从背景图截一块） ----
 func _bg_swatch(k: int) -> Texture2D:
 	if not _bg_sw.has(k):
-		var view: Image = load("res://assets/kit/cabin/view_%d.png" % k).get_image()
 		var wall: Image = load("res://assets/kit/cabin/wall_%d.png" % k).get_image()
-		view.convert(Image.FORMAT_RGBA8)
 		wall.convert(Image.FORMAT_RGBA8)
-		var img := Image.create(WIN.size.x, WIN.size.y, false, Image.FORMAT_RGBA8)
-		img.blit_rect(view, WIN, Vector2i.ZERO)
-		img.blend_rect(wall, Rect2i(WIN.position + Vector2i(0, CabinScript.WALL_EXTRA), WIN.size), Vector2i.ZERO)   # 墙图上面加高过
+		wall.resize(wall.get_width() / 2, wall.get_height() / 2, Image.INTERPOLATE_NEAREST)
+		var img := Image.create(WIN.x, WIN.y, false, Image.FORMAT_RGBA8)
+		img.fill(SKY)
+		img.blend_rect(wall, Rect2i(Vector2i.ZERO, WIN), Vector2i.ZERO)
 		_bg_sw[k] = ImageTexture.create_from_image(img)
 	return _bg_sw[k]
 
@@ -116,7 +116,9 @@ func _detail_env(it: Dictionary, using: bool, owned: bool, bonus: int) -> void:
 	line(it["name"])
 	line(it["desc"], Kit.MUTED)
 	var like: String = it["like"]
-	if like != "":
+	if like == "全部":
+		line("所有动物都喜欢：心情 +%d" % bonus)
+	elif like != "":
 		line("%s动物喜欢：心情 +%d" % [like, bonus])
 		line("本舱有 %d 只%s动物" % [_cont_count(like), like], Kit.MUTED)
 	else:
@@ -151,12 +153,16 @@ func _on_buy_env() -> void:
 
 # ================= 装饰 =================
 func _fill_decor() -> void:
+	filters(Items.DECOR_SETS, decor_set, _on_decor_set)       # 舟=方舟原有，其余是十套船舱各自的系列
 	new_grid(4)
-	if sel_decor == "":
-		sel_decor = Items.DECOR_ORDER[0]
-	for id in Items.DECOR_ORDER:
-		var b := add_slot(52, 58, load("res://assets/kit/decor/%s.png" % id), id == sel_decor, _on_pick_decor.bind(id), Items.DECORS[id]["name"])
+	var list: Array = Items.DECOR_ORDER.filter(func(id): return Items.decor_set(id) == decor_set)
+	if not list.has(sel_decor):
+		sel_decor = list[0]
+	for id in list:
+		var tex: Texture2D = load("res://assets/kit/decor/%s.png" % id)
+		var b := add_slot(52, 58, tex, id == sel_decor, _on_pick_decor.bind(id), Items.DECORS[id]["name"])
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		b.expand_icon = tex.get_width() > 48 or tex.get_height() > 54     # 比格子大的缩进格子里
 		var n := int(Game.decor_stock.get(id, 0))
 		if n > 0:
 			var l := Kit.label("×%d" % n)
@@ -166,6 +172,11 @@ func _fill_decor() -> void:
 		if _placed(id) > 0:
 			corner(b, Kit.GREEN_L)
 	_detail_decor()
+
+
+func _on_decor_set(k: String) -> void:
+	decor_set = k
+	refresh()
 
 
 func _placed(id: String) -> int:
@@ -184,15 +195,18 @@ func _detail_decor() -> void:
 	line(it["name"])
 	line(it["desc"], Kit.MUTED)
 	line("库存 %d 个 · 本舱已摆 %d 个" % [int(Game.decor_stock.get(id, 0)), _placed(id)])
-	var likes: Array = []
-	var hates: Array = []
-	for e in Game.cabin_animals():
-		if Items.like(e["id"]) == id:
-			likes.append(e["name"])
-		if Items.hate(e["id"]) == id:
-			hates.append(e["name"])
-	line("本舱喜欢它：" + ("、".join(likes) if likes.size() > 0 else "无") + "（心情 +20）")
-	line("本舱讨厌它：" + ("、".join(hates) if hates.size() > 0 else "无") + "（心情 -20）", Kit.RED if hates.size() > 0 else Kit.MUTED)
+	if id in Items.BASE_DECORS:        # 只有方舟原有的 12 样影响动物心情，系列装饰是纯摆设
+		var likes: Array = []
+		var hates: Array = []
+		for e in Game.cabin_animals():
+			if Items.like(e["id"]) == id:
+				likes.append(e["name"])
+			if Items.hate(e["id"]) == id:
+				hates.append(e["name"])
+		line("本舱喜欢它：" + ("、".join(likes) if likes.size() > 0 else "无") + "（心情 +20）")
+		line("本舱讨厌它：" + ("、".join(hates) if hates.size() > 0 else "无") + "（心情 -20）", Kit.RED if hates.size() > 0 else Kit.MUTED)
+	else:
+		line("纯摆设，不影响动物心情", Kit.MUTED)
 	spacer(4)
 	var r := row()
 	r.add_child(Kit.label("价格"))
@@ -212,8 +226,8 @@ func _on_buy_decor() -> void:
 
 func _on_place_decor() -> void:
 	# 放在面板左边露出来的地板上，接着进入移动，鼠标点一下放下
-	var at: Vector2 = hud.cabin.random_floor_point(30)
-	at.x = randf_range(60.0, 320.0)
+	var yr: Vector2i = hud.cabin.decor_y_range(sel_decor)
+	var at := Vector2(randf_range(60.0, 320.0), randi_range(yr.x + (yr.y - yr.x) / 3, yr.y))
 	var d := Game.place_decor(sel_decor, at)
 	if d.is_empty():
 		return

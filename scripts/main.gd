@@ -26,10 +26,10 @@ func _ready() -> void:
 	_on_resized()
 	var world := CanvasGroup.new()       # 船舱+航行合成一层，桌宠窗口变淡时整层一起淡
 	add_child(world)
+	voyage = preload("res://scripts/voyage.gd").new()     # 航行画面在下面，船舱盖在上面（船舱的窗是挖空的）
+	world.add_child(voyage)
 	cabin = preload("res://scripts/cabin.gd").new()
 	world.add_child(cabin)
-	voyage = preload("res://scripts/voyage.gd").new()
-	world.add_child(voyage)
 	hud = preload("res://scripts/ui/hud.gd").new()
 	add_child(hud)
 	desk = preload("res://scripts/desk_window.gd").new()
@@ -170,6 +170,66 @@ func _autotest(dir: String) -> void:
 	Game.cabin_changed.emit()
 	await _wait(2.0)
 	await _shot("01_cabin.png")
+	# 十套墙面、十套地面逐套换上，摆上这一套的系列装饰（挂墙的排在墙上、落地的靠里排一排），各截一张；
+	# 最后一张墙和地面混搭（墙面、地面、装饰三样分开买、分开用）
+	Game.owned_bg = range(Items.BGS.size())
+	Game.owned_floor = range(Items.FLOORS.size())
+	var old_decor: Array = Game.cabin()["decor"].duplicate()
+	for k in Items.BGS.size():
+		Game.use_bg(k)
+		Game.use_floor(k)
+		Game.cabin()["decor"].clear()
+		var ids: Array = Items.DECOR_ORDER.filter(func(id): return Items.decor_set(id) == Items.DECOR_SETS[k + 1])
+		var xw := 150.0
+		var xf := 30.0
+		for id in ids:
+			var tw: float = load("res://assets/kit/decor/%s.png" % id).get_width()
+			Game.decor_stock[id] = 1
+			if Items.decor_on_wall(id):
+				Game.place_decor(id, Vector2(xw + tw / 2.0, 60))
+				xw += tw + 70.0
+			else:
+				Game.place_decor(id, Vector2(xf + tw / 2.0, cabin.FLOOR_TOP + 10))
+				xf += tw + 14.0
+		await _wait(0.3)
+		print("SET %s decor=%d" % [Items.BGS[k]["name"], ids.size()])
+		await _shot("01r_room_%02d.png" % k)
+	hud.open_panel("eco", "decor")
+	hud.panels["eco"]._on_decor_set("星")
+	await _wait(0.4)
+	await _shot("01v_eco_decor.png")
+	hud.open_panel("")
+	# 墙饰只能在墙上挪：真发鼠标移动，把一件墙饰往地面拖，y 要被拦在墙里
+	var wn = null
+	for n in cabin.layer.get_children():
+		if n.is_in_group("decor") and Items.decor_on_wall(n.get_meta("d")["id"]):
+			wn = n
+	cabin.start_move_decor(wn)
+	var mv := InputEventMouseMotion.new()
+	mv.position = cabin.to_global(Vector2(400, 250))
+	mv.global_position = mv.position
+	get_viewport().push_input(mv, true)
+	await get_tree().process_frame
+	print("WALL_DECOR id=%s moved_to=%s wall_h=%d" % [wn.get_meta("d")["id"], wn.position, cabin.WALL_H])
+	cabin.moving_decor = null
+	Game.cabin()["decor"].clear()
+	Game.cabin()["decor"].append_array(old_decor)
+	Game.use_bg(1)
+	Game.use_floor(6)
+	await _wait(0.3)
+	print("ROOM wall=%s floor=%s wall_tex=%s floor_y=%d..%d door_x=%d" % [Items.BGS[int(Game.cabin()["bg"])]["name"], Items.FLOORS[int(Game.cabin()["floor"])]["name"],
+		cabin.bg_wall.texture.get_size(), cabin.FLOOR_TOP, cabin.FLOOR_BOT, cabin.door_x])
+	await _shot("01s_room_mix.png")
+	hud.open_panel("eco", "bg")
+	await _wait(0.4)
+	await _shot("01t_eco_wall.png")
+	hud.open_panel("eco", "floor")
+	await _wait(0.4)
+	await _shot("01u_eco_floor.png")
+	hud.open_panel("")
+	Game.use_bg(0)
+	Game.use_floor(0)
+	await _wait(0.3)
 	# 金币下落中途
 	Game._drop_coin(cats[2], 9)
 	await _wait(0.15)
@@ -200,7 +260,7 @@ func _autotest(dir: String) -> void:
 	Game.voyage["dist"] = Items.LANDMARK_AT + 30.0
 	await _click(hud.tab_btns["航行"].get_global_rect().get_center())
 	await _wait(1.0)
-	print("VIEW after tab=%s voyage_visible=%s cabin_visible=%s" % [hud.view, voyage.visible, cabin.visible])
+	print("VIEW after tab=%s voyage_peek=%s cabin_visible=%s" % [hud.view, voyage.peek, cabin.visible])
 	await _shot("10_voyage.png")
 	var f = voyage.spawn_float("crate")
 	f.pos_f.x = 140.0
@@ -257,6 +317,30 @@ func _autotest(dir: String) -> void:
 		await _wait(0.5)
 		print("SEA %s why=%s paid=%d lm=%s x=%d mid_w=%d" % [k, why, before - Game.coins, voyage.landmark.visible, int(voyage.landmark.position.x), voyage.mid_wall.texture.get_width()])
 		await _shot("17s_sea_%s.png" % k)
+		if k != "asia":         # 四洲各有四个地标，每段航程轮一个；漂浮物是各洲自己的四样
+			var leg0 := int(Game.voyage["leg"])
+			var seen := {}
+			for i in voyage.lms.size():
+				Game.voyage["leg"] = leg0 + i
+				await _wait(0.3)
+				seen[voyage.landmark.texture.resource_path.get_file()] = voyage.landmark.get_index() > voyage.far.get_index()
+				await _shot("17t_%s_lm%d.png" % [k, i + 1])
+			Game.voyage["leg"] = leg0
+			var kinds := {}
+			for i in 40:
+				var fl = voyage.spawn_float()
+				kinds[fl.kind] = fl.tex() != null
+				fl.queue_free()
+			var x := 60.0
+			for kd in Items.float_kinds(k):
+				var fl = voyage.spawn_float(kd)
+				fl.pos_f.x = x
+				x += 60.0
+			await _wait(0.4)
+			print("LMS %s lms=%s floats=%s props=%d" % [k, seen, kinds, voyage.mid_props.items.size()])
+			await _shot("17u_%s_floats.png" % k)
+			for fl in voyage.floats_layer.get_children():
+				fl.queue_free()
 	await _click(hud.tab_btns["世界"].get_global_rect().get_center())
 	await _wait(0.5)
 	await _click(wp.plates["asia"].get_global_rect().get_center())

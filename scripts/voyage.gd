@@ -2,13 +2,16 @@ extends Node2D
 ## 航行画面（统一像素版素材 assets/voyage，参数照 scene/unify/out/info.json）。
 ## 画面比例照竞品桌宠（12-07 定）：逻辑高 290，海平线在顶部 31%（y=90），下面七成是海，船底在 70%（y=203），船宽约为画面高的 1.4 倍。
 ## 海平线以上的各层（天、云、远山、城墙、中景水面）原稿按 228 高画、水线在 186，整体上移 BG_DY 对齐海平线，顶上被窗口截掉。
-## 天空底 → 太阳（屏幕固定）→ 云 → 地标（远景层，每段航程只出现一次）→ 远山 → 岸线 → 中景水面 → 中景物件（树、石）
+## 天空底 → 太阳（屏幕固定）→ 云 → 地标（远景层，每段航程只出现一次）→ 远山 → 岸线 → 中景水面 → 中景物件（树、石、水里露出来的房顶塔尖）
+## 地标默认画在远山后面（亚洲的富士山）；洲表里写了 lm_front 的画在远山前面（欧洲的铁塔这类建筑，前面是高雪山）。
+## 一个洲可以有几个地标（lm.png、lm2.png、lm3.png…），每段航程轮一个。
 ## → 方舟（烟囱冒烟、船头浪花、船尾尾迹）→ 漂浮物；天上偶尔飞过几只海鸟。
 ## 画面最前面原来有一排近景浪和荷叶浮木，挡镜头，12-07 去掉了。
 ## 海面、水面和物件分开出图（云桌面 tools/sea_split.py → scene/unify/out/layers2），物件摆放在下面 MID_PROPS / NEAR_PROPS，
 ## 跟着所在层一起卷动、按层宽循环。
 ## 每个洲一套卷轴层，放在 assets/voyage/<洲 key>/，文件名都一样（SEA_LAYERS + sea + lm），换洲时整套换；
-## 太阳、方舟、漂浮物各洲共用，在 assets/voyage/ 和 props/ 下。四洲的层由云桌面 tools/voy_cont.py 生成。
+## 太阳、方舟各洲共用，在 assets/voyage/ 下；漂浮物和中景物件的图都在 props/ 下，哪个洲用哪几样看 Items.SEA_FLOATS 和下面 MID_PROPS。
+## 四洲的岸线、海面、天空底色由云桌面 tools/voy_cont.py 生成；云、远山、地标、物件是各洲另画的（欧洲 tools/voy_eu2.py，其余三洲 tools/voy_c2.py）。
 ## 船向左开，景物往右退；卷动按 Game.voyage_time() 走，所以切走再切回来画面是连着的。
 ## 漂浮物只在航行画面开着时漂来（间隔看方舟引擎等级），从左边进、右边出，点它打捞。
 
@@ -27,15 +30,30 @@ const SHIP_BOTTOM := 203             # 船底 y
 const SUN_POS := Vector2(179, 36 + BG_DY)
 const LM_BOTTOM := 182 + BG_DY       # 地标图的底边 y：画在远山后面，脚被远山和远水挡住
 const SEA_LAYERS := ["sky_bg", "clouds_loop", "far_loop", "mid_wall", "mid_water"]
+const PEEK_DY := 28                  # 垫在船舱后面时整幅往下挪这么多：海平线落到窗的下沿附近，窗里多看到些天和远山
 const CHIMNEY := Vector2(330, 12)    # 烟囱口在船图里的位置
-## 中景散件：[图名, 在循环层里的 x, 底边 y（原稿坐标，水面顶 y=186）]。亚洲的树和石头是单独摆的（层宽 874）；
-## 其余四洲的树石已经画在岸线图里，不另摆。
-const MID_PROPS := {"asia": [["rock", 22, 201], ["tree", 196, 213], ["rocks", 318, 205], ["bush", 520, 212], ["tree", 676, 211], ["rock", 800, 202]]}
+## 中景散件：[图名, 在循环层里的 x, 底边 y（原稿坐标，水面顶 y=186）]。亚洲是树和石头（层宽 874）；
+## 其余四洲是从水里露出来的东西：欧洲塔尖、风车、电话亭（层宽 773），非洲泥塔、猴面包树、法老像（847），
+## 美洲图腾柱、石像、校车顶（862），澳洲珊瑚、桉树、路牌（884）。
+const MID_PROPS := {
+	"asia": [["rock", 22, 201], ["tree", 196, 213], ["rocks", 318, 205], ["bush", 520, 212], ["tree", 676, 211], ["rock", 800, 202]],
+	"europe": [["spire", 40, 206], ["lamp", 150, 200], ["mill", 250, 210], ["postbox", 372, 202], ["roof", 452, 207],
+		["cypress", 566, 204], ["phone", 640, 209], ["arch", 706, 201]],
+	"africa": [["mudspire", 30, 206], ["papyrus", 130, 203], ["baobab", 228, 210], ["obelisk", 348, 204], ["hut", 430, 207],
+		["acacia", 548, 210], ["pots", 672, 202], ["pharaoh", 760, 207]],
+	"america": [["totem", 34, 207], ["jungle", 132, 204], ["moai", 250, 208], ["barn", 340, 204], ["palm", 452, 210],
+		["bus", 548, 203], ["tank", 670, 208], ["cactus", 770, 205]],
+	"oceania": [["coral", 30, 203], ["gum", 124, 210], ["sign", 236, 205], ["tinroof", 318, 204], ["boab", 442, 210],
+		["redrock", 556, 203], ["pump", 676, 209], ["mangrove", 770, 205]],
+}
 
 var sky: Sprite2D
 var sun: Sprite2D
 var clouds: Sprite2D
-var landmark: Sprite2D
+var landmark: Sprite2D        # 当前这个洲用的地标节点：lm_back 或 lm_front
+var lm_back: Sprite2D         # 远山后面
+var lm_front: Sprite2D        # 远山前面、岸线后面
+var lms: Array[Texture2D] = []   # 当前这个洲的地标图，每段航程轮一个
 var far: Sprite2D
 var mid_wall: Sprite2D
 var mid_water: Sprite2D
@@ -54,6 +72,8 @@ var _clock := 0.0
 var _in_sea := INF            # 从海图开进当前海域后过了几秒（读档进来不算刚开进来）
 var _loops: Array = []
 var _layers: Dictionary = {}  # 层文件名 -> 循环层
+## 船舱视图时航行画面垫在船舱后面，从墙上的窗里透出去：只留景，不画方舟和漂浮物，也不接鼠标
+var peek := false: set = set_peek
 
 
 func _ready() -> void:
@@ -63,10 +83,9 @@ func _ready() -> void:
 	clouds = _loop(BG_DY)
 	birds = Birds.new()
 	add_child(birds)
-	landmark = Sprite2D.new()
-	landmark.centered = false
-	add_child(landmark)
+	lm_back = _lm_node()
 	far = _loop(FAR_DY + BG_DY)
+	lm_front = _lm_node()
 	mid_wall = _loop(BG_DY)
 	sea = SeaFill.new()
 	add_child(sea)
@@ -96,10 +115,25 @@ func _ready() -> void:
 	_layout()
 
 
+func set_peek(v: bool) -> void:
+	peek = v
+	position.y = PEEK_DY if v else 0
+	for n in [ship, smoke, waterline, wake, floats_layer, fx_layer]:
+		n.visible = not v
+
+
 func _spr(name: String) -> Sprite2D:
 	var s := Sprite2D.new()
 	s.texture = load(D + name + ".png")
 	s.centered = false
+	add_child(s)
+	return s
+
+
+func _lm_node() -> Sprite2D:
+	var s := Sprite2D.new()
+	s.centered = false
+	s.visible = false
 	add_child(s)
 	return s
 
@@ -124,7 +158,14 @@ func _load_sea() -> void:
 		var s: Sprite2D = _layers[n]
 		s.texture = load(dir + n + ".png")
 		s.region_rect = Rect2(s.region_rect.position.x, 0, Game.view_w, s.texture.get_height())
-	landmark.texture = load(dir + "lm.png")
+	lms.clear()
+	var lm_path := dir + "lm.png"
+	while ResourceLoader.exists(lm_path):
+		lms.append(load(lm_path))
+		lm_path = dir + "lm%d.png" % (lms.size() + 1)
+	lm_back.visible = false
+	lm_front.visible = false
+	landmark = lm_front if Game.cur_sea().get("lm_front", false) else lm_back
 	sea.setup(load(dir + "sea.png"), HZ + 40)
 	sea.bottom = Game.view_h
 	mid_props.tile_w = mid_wall.texture.get_width()
@@ -160,6 +201,7 @@ func _layout() -> void:
 	mid_props.set_offset(t * BASE * SP["mid"])
 	sea.set_offset(t * BASE, _clock)
 	# 地标（亚洲是富士山）：每段航程开头、或刚从海图开进来，LANDMARK_AT 秒后从左边远处迎面出现，随远景层往右退
+	landmark.texture = lms[int(Game.voyage["leg"]) % lms.size()]
 	var tl := minf(t, _in_sea)
 	var fx := -landmark.texture.get_width() + (tl - Items.LANDMARK_AT) * BASE * SP["far"]
 	landmark.visible = tl >= Items.LANDMARK_AT and fx < float(Game.view_w)
@@ -189,10 +231,10 @@ func _process(delta: float) -> void:
 	var tgt := 1.0 if Game.is_night() else 0.0
 	_night_k = move_toward(_night_k, tgt, delta * 0.5)
 	var col := Color(1, 1, 1).lerp(Color(0.5, 0.55, 0.85), _night_k)
-	for s in [sky, clouds, birds, landmark, far, mid_wall, sea, mid_water, mid_props, wake, ship, smoke, waterline, floats_layer]:
+	for s in [sky, clouds, birds, lm_back, lm_front, far, mid_wall, sea, mid_water, mid_props, wake, ship, smoke, waterline, floats_layer]:
 		s.modulate = col
 	sun.modulate.a = 1.0 - _night_k
-	if not visible:
+	if not visible or peek:
 		return
 	_float_t -= delta
 	if _float_t <= 0.0:
@@ -203,7 +245,7 @@ func _process(delta: float) -> void:
 # ---------------- 漂浮物 ----------------
 func spawn_float(kind := "") -> Node2D:
 	if kind == "":
-		var ks := Items.FLOAT_KINDS.keys()
+		var ks := Items.float_kinds(Game.cur_sea()["key"])
 		kind = ks[randi() % ks.size()]
 	var f := FloatItem.new()
 	f.kind = kind
@@ -216,7 +258,7 @@ func spawn_float(kind := "") -> Node2D:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not visible:
+	if not visible or peek:
 		return
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
 		return

@@ -161,9 +161,9 @@ func mood_target(e: Dictionary) -> float:
 	var c: Dictionary = cabins[i]
 	var a: Dictionary = AnimalDB.by_id[e["id"]]
 	var t := 60.0
-	if Items.BGS[int(c["bg"])]["like"] == a["continent"]:
+	if Items.env_liked(Items.BGS[int(c["bg"])], a["continent"]):
 		t += 15.0
-	if Items.FLOORS[int(c["floor"])]["like"] == a["continent"]:
+	if Items.env_liked(Items.FLOORS[int(c["floor"])], a["continent"]):
 		t += 10.0
 	var lk := Items.like(e["id"])
 	var ht := Items.hate(e["id"])
@@ -264,8 +264,8 @@ func _drop_coin(e: Dictionary, v: int) -> void:
 	if i == cur_cabin and pos_of.is_valid():
 		pos = pos_of.call(uid)
 	if pos == null:
-		pos = Vector2(randi_range(40, 860), randi_range(194, 214))
-	var p := {"x": clampi(int(pos.x) + randi_range(-6, 6), 8, view_w - 8), "y": clampi(int(pos.y) + randi_range(0, 2), 194, 214),
+		pos = Vector2(randi_range(40, 860), randi_range(Items.FLOOR_TOP, Items.FLOOR_BOT))
+	var p := {"x": clampi(int(pos.x) + randi_range(-6, 6), 8, view_w - 8), "y": clampi(int(pos.y) + randi_range(0, 2), Items.FLOOR_TOP, Items.FLOOR_BOT),
 		"v": v, "uid": uid, "n": 1}
 	c["coins"].append(p)
 	coin_dropped.emit(i, p, true)
@@ -287,7 +287,7 @@ func _poop(e: Dictionary) -> void:
 	if i == cur_cabin and pos_of.is_valid():
 		pos = pos_of.call(int(e["uid"]))
 	if pos == null:
-		pos = Vector2(randi_range(40, 860), randi_range(194, 214))
+		pos = Vector2(randi_range(40, 860), randi_range(Items.FLOOR_TOP, Items.FLOOR_BOT))
 	var p := {"x": int(pos.x) + randi_range(-6, 6), "y": int(pos.y)}
 	c["poops"].append(p)
 	poop_added.emit(i, p)
@@ -649,7 +649,7 @@ func salvage(force_extra := false) -> Dictionary:
 			inventory_changed.emit()
 			out["extra"] = {"type": "food", "id": fid, "n": 3}
 		else:
-			var did: String = Items.DECOR_ORDER[randi() % Items.DECOR_ORDER.size()]
+			var did: String = Items.BASE_DECORS[randi() % Items.BASE_DECORS.size()]
 			decor_stock[did] = int(decor_stock.get(did, 0)) + 1
 			inventory_changed.emit()
 			out["extra"] = {"type": "decor", "id": did}
@@ -691,7 +691,7 @@ func new_game() -> void:
 
 func save() -> void:
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
-	f.store_string(JSON.stringify({"v": 2, "t": Time.get_unix_time_from_system(), "coins": coins,
+	f.store_string(JSON.stringify({"v": 2, "art": 2, "t": Time.get_unix_time_from_system(), "coins": coins,
 		"cur_cabin": cur_cabin, "cabins": cabins, "animals": animals, "food": food, "food_unlocked": food_unlocked,
 		"cur_food": cur_food, "owned_bg": owned_bg, "owned_floor": owned_floor, "decor_stock": decor_stock,
 		"registered": registered, "adopt_count": adopt_count, "test_all_species": test_all_species,
@@ -724,6 +724,20 @@ func load_save() -> void:
 	cur_food = d["cur_food"]
 	owned_bg = d["owned_bg"].map(func(x): return int(x))
 	owned_floor = d["owned_floor"].map(func(x): return int(x))
+	if int(d.get("art", 1)) < 2:         # 12-09 船舱换成十套新墙面、新地面：旧档里的序号按“哪个洲的动物喜欢”对到新表
+		var mb := [0, 0, 2, 4, 5, 1]
+		var mf := [0, 0, 2, 1, 3, 4]
+		for c in cabins:
+			c["bg"] = mb[int(c["bg"])]
+			c["floor"] = mf[int(c["floor"])]
+		var nb := {}
+		for k in owned_bg:
+			nb[mb[k]] = true
+		owned_bg = nb.keys()
+		var nf := {}
+		for k in owned_floor:
+			nf[mf[k]] = true
+		owned_floor = nf.keys()
 	decor_stock = d["decor_stock"]
 	registered = d["registered"]
 	adopt_count = d["adopt_count"]
