@@ -100,7 +100,7 @@ func _ready() -> void:
 
 ## 右侧的东西按 960 宽的稿子定位，窗口更宽时整体跟着右边走
 func _rx(x: float) -> float:
-	return x + Game.view_w - 960
+	return x + Game.screen_w - 960
 
 
 func _on_view_resized() -> void:
@@ -699,7 +699,7 @@ func show_toast(msg: String) -> void:
 	toast.visible = true
 	toast.reset_size()
 	toast.move_to_front()
-	toast.position = Vector2(round((Game.view_w - toast.get_combined_minimum_size().x) / 2), 6)
+	toast.position = Vector2(round((Game.screen_w - toast.get_combined_minimum_size().x) / 2), 6)
 	_toast_t = 2.4
 
 

@@ -14,14 +14,15 @@ signal animals_changed      # 动物记录变了（领养、放入、收回、�
 signal inventory_changed    # 食物、装饰库存、已购背景地面变了
 signal poop_added(cabin_idx: int, p: Dictionary)
 signal coin_dropped(cabin_idx: int, c: Dictionary, fresh: bool)   # fresh=false 表示并进了已有的一堆
-signal view_resized         # 窗口宽高变了（view_w / view_h 已更新）
+signal view_resized         # 窗口宽高变了（view_w / screen_w / view_h 已更新）
 signal voyage_changed       # 航程、升级等级变了
 signal sea_changed          # 换了海域（世界海图上起航）
 signal voyage_arrived(sea: String, cabin_idx: int, reward: Dictionary)   # 到达新航区；cabin_idx=顺带免费解锁的舱（-1 没有）；reward={coins, animal(动物记录或空字典)}
 
 var save_path := "user://save.json"
 const VIEW_H := 290           # 画面逻辑高度（三档窗口 = 这张画面整倍放大 1/2/3 倍）
-var view_w := 960             # 画面逻辑宽度：窗口拉宽时跟着变，最小 960（main.gd 维护）
+var view_w := 960             # 房间（世界）逻辑宽度 = 最小倍数时一屏的宽度；放大后只看到其中一段（main.gd 维护）
+var screen_w := 960           # 此刻窗口里看得到的逻辑宽度，界面按它贴边；最小 960（main.gd 维护）
 var view_h := VIEW_H          # 画面逻辑高度：窗口高出整倍数时多出来的部分（main.gd 维护）
 var time_scale := 1.0          # 自测加速用；正式游戏为 1
 var force_night := -1          # -1 跟随电脑时间；0 白天；1 夜晚（自测用）

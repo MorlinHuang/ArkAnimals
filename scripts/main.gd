@@ -10,6 +10,9 @@ var cabin
 var voyage
 var hud
 var desk
+var world: CanvasGroup
+var cam_x := 0.0            # 窗口左边缘对着房间的哪一格（放大后房间比窗口宽）
+var _zoom_want := NAN       # 滚轮缩放后镜头想去的位置，等窗口改完大小再夹进房间范围
 var _auto_dir := ""
 
 
@@ -24,7 +27,7 @@ func _ready() -> void:
 		Game.new_game()
 	get_viewport().size_changed.connect(_on_resized)
 	_on_resized()
-	var world := CanvasGroup.new()       # 船舱+航行合成一层，桌宠窗口变淡时整层一起淡
+	world = CanvasGroup.new()       # 船舱+航行合成一层，桌宠窗口变淡时整层一起淡
 	add_child(world)
 	voyage = preload("res://scripts/voyage.gd").new()     # 航行画面在下面，船舱盖在上面（船舱的窗是挖空的）
 	world.add_child(voyage)
@@ -44,23 +47,40 @@ func _ready() -> void:
 ## 窗口拉宽时画面跟着铺满：船舱加开间、航行背景多卷一段、界面贴边
 func _on_resized() -> void:
 	var sz := get_viewport().get_visible_rect().size
-	var w := maxi(960, int(sz.x))
+	var sw := maxi(960, int(sz.x))
+	var w := maxi(sw, Dock.world_w()) if Dock.live else sw    # 自测不贴底，房间宽度直接跟窗口走
 	var h := maxi(Game.VIEW_H, int(sz.y))
-	if w != Game.view_w or h != Game.view_h:
+	if w != Game.view_w or h != Game.view_h or sw != Game.screen_w:
 		Game.view_w = w
+		Game.screen_w = sw
 		Game.view_h = h
 		Game.view_resized.emit()
+	_set_cam(cam_x if is_nan(_zoom_want) else _zoom_want)
+	_zoom_want = NAN
+
+
+## 镜头左右位置：夹在房间范围里，放大后也看不到房间外面
+func _set_cam(x: float) -> void:
+	cam_x = clampf(round(x), 0.0, float(Game.view_w - Game.screen_w))
+	if world:
+		world.position.x = -cam_x
+
+
+## 滚轮缩放以鼠标所在位置为中心：鼠标下面那一格，缩放前后还在鼠标下面（到了房间边就贴边）
+func zoom(dir: int, mouse_x: float) -> void:
+	var s0: int = desk.scale
+	var s1 := clampi(s0 + dir, desk.min_scale(), desk.max_scale())
+	if s1 == s0:
+		return
+	_zoom_want = cam_x + mouse_x - mouse_x * float(s0) / float(s1)
+	desk.set_scale(s1)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# 鼠标滚轮切三档窗口高度（面板里的滚动列表会先吃掉滚轮，不会走到这里）
-	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP and desk.scale < desk.max_scale():
-			desk.set_scale(desk.scale + 1)
-			get_viewport().set_input_as_handled()
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and desk.scale > 1:
-			desk.set_scale(desk.scale - 1)
-			get_viewport().set_input_as_handled()
+	# 鼠标滚轮放大缩小（面板里的滚动列表会先吃掉滚轮，不会走到这里）
+	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		zoom(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1, event.position.x)
+		get_viewport().set_input_as_handled()
 
 
 func _shot(name: String) -> void:
@@ -435,7 +455,7 @@ func _autotest(dir: String) -> void:
 	await _wait(0.2)
 	await _click(sp.fade_btns[0].get_global_rect().get_center())
 	await _wait(0.2)
-	await _click(sp.size_btns[1].get_global_rect().get_center())
+	await _click(sp.size_btns[-1].get_global_rect().get_center())
 	await _wait(0.6)
 	print("SETTINGS set on_top=%s fade=%s scale=%d win=%s" % [desk.on_top, desk.fade, desk.scale, get_window().size])
 	await _click(sp.reset_btn.get_global_rect().get_center())

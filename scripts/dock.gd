@@ -8,6 +8,7 @@ extends Node
 
 const VIEW_W := 960
 const VIEW_H := 290
+const WORLD_MAX_W := 1920     # 房间逻辑宽度不超过这么多；屏幕再宽就提高最小倍数
 const CFG := "user://window.cfg"
 
 var scale := 2
@@ -32,20 +33,36 @@ func _enter_tree() -> void:
 	apply(scale)
 
 
+func _screen() -> Rect2i:
+	return DisplayServer.screen_get_usable_rect(get_window().current_screen)
+
+
+## 最小倍数：整间舱正好铺满屏幕宽度的那一档（屏幕越宽倍数越大，免得 4K 屏上画面只有一丁点高）
+func min_scale() -> int:
+	return maxi(1, _screen().size.x / WORLD_MAX_W)
+
+
+## 最大倍数：比最小多两档，且放大后窗口里至少还看得到 960 宽（界面按 960 排的）
 func max_scale() -> int:
-	var r := DisplayServer.screen_get_usable_rect(get_window().current_screen)
-	return clampi(mini(r.size.x / VIEW_W, r.size.y / VIEW_H), 1, 3)
+	var r := _screen()
+	var lo := min_scale()
+	return clampi(mini(r.size.x / VIEW_W, r.size.y / VIEW_H), lo, lo + 2)
+
+
+## 房间的逻辑宽度 = 最小倍数时一屏的宽度。放大后窗口只看到其中一段，左右不会超出这个范围
+func world_w() -> int:
+	return maxi(VIEW_W, _screen().size.x / min_scale())
 
 
 ## 窗口应该在的位置：所在屏幕的可用区域（不含任务栏）底部，左右铺满
 func target() -> Rect2i:
-	var r := DisplayServer.screen_get_usable_rect(get_window().current_screen)
+	var r := _screen()
 	var h := VIEW_H * scale
 	return Rect2i(r.position.x, r.end.y - h, r.size.x, h)
 
 
 func apply(s: int) -> int:
-	scale = clampi(s, 1, max_scale())
+	scale = clampi(s, min_scale(), max_scale())
 	var win := get_window()
 	if win.mode != Window.MODE_WINDOWED:
 		win.mode = Window.MODE_WINDOWED

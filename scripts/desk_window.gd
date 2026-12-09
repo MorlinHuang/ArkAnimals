@@ -1,7 +1,8 @@
 extends Node
 ## 桌宠窗口：无边框长条，宽铺满屏幕可用区域、贴在任务栏上方，可置顶。
-##   三档高度 = 290 × 1/2/3（鼠标滚轮或设置页切换），受屏幕大小限制。
-##   鼠标移开 FADE_AFTER 秒后整窗变淡（可在设置里关掉）。变淡期间鼠标点得穿，能直接操作后面的桌面和窗口；
+##   画面倍数（鼠标滚轮或设置页切换）决定窗口高度 = 290 × 倍数，范围见 dock.gd。
+##   置顶默认关：关着时就是一个普通窗口，点别的窗口会被盖住，也不会变淡。
+##   置顶开着时，鼠标移开 FADE_AFTER 秒后整窗变淡（可在设置里关掉）。变淡期间鼠标点得穿，能直接操作后面的桌面和窗口；
 ##   想回来用，把鼠标停在窗口范围里 WAKE_HOVER 秒不按键就恢复（路过、在后面点东西拖东西都不会唤回）。
 ##   开机自启写当前用户的 Run 注册表项，只在导出的正式包里可用（编辑器里跑的是 Godot 本体，不能写进去）。
 ## 设置存 user://window.cfg 的 [window] 段。
@@ -21,7 +22,7 @@ const RUN_KEY := "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 const RUN_NAME := "ArkAnimals"
 
 var scale := 2
-var on_top := true
+var on_top := false
 var fade := true
 var world: CanvasGroup       # 场景层（main 建好后交过来）
 var ui: Control              # 界面根节点
@@ -40,7 +41,7 @@ func setup(world_node: CanvasGroup, ui_root: Control, live: bool) -> void:
 	var cf := ConfigFile.new()
 	if cf.load(CFG) == OK:
 		scale = int(cf.get_value("window", "scale", scale))
-		on_top = bool(cf.get_value("window", "on_top", on_top))
+		on_top = bool(cf.get_value("window", "top", on_top))   # 旧版的 on_top 键（默认开）不再读
 		fade = bool(cf.get_value("window", "fade", fade))
 	if _live and OS.get_name() == "Windows":
 		_pass_api = load("res://scripts/WinPass.cs").new()
@@ -57,12 +58,16 @@ func _save() -> void:
 		return
 	var cf := ConfigFile.new()
 	cf.set_value("window", "scale", scale)
-	cf.set_value("window", "on_top", on_top)
+	cf.set_value("window", "top", on_top)
 	cf.set_value("window", "fade", fade)
 	cf.save(CFG)
 
 
-# ---------------- 三档高度 ----------------
+# ---------------- 画面倍数 ----------------
+func min_scale() -> int:
+	return Dock.min_scale()
+
+
 func max_scale() -> int:
 	return Dock.max_scale()
 
@@ -76,6 +81,7 @@ func set_scale(s: int) -> void:
 # ---------------- 置顶 / 变淡 ----------------
 func set_on_top(on: bool) -> void:
 	on_top = on
+	_away = 0.0
 	if _live:
 		get_window().always_on_top = on
 	_save()
@@ -99,7 +105,7 @@ func _process(delta: float) -> void:
 	else:
 		_hover = 0.0
 	_away = 0.0 if back else _away + delta
-	var target := FADE_ALPHA if fade and _live and _away >= FADE_AFTER else 1.0
+	var target := FADE_ALPHA if fade and on_top and _live and _away >= FADE_AFTER else 1.0
 	if is_equal_approx(alpha, target):
 		return
 	if target < alpha and alpha >= 1.0:

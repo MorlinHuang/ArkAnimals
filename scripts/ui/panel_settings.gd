@@ -1,5 +1,5 @@
 extends "res://scripts/ui/panel_base.gd"
-## 设置（右下「设置」）：窗口大小三档、总在最前、鼠标移开后变淡、开机自启；重置存档、退出游戏。
+## 设置（右下「设置」）：画面大小、窗口置顶（默认关）、置顶时鼠标移开后变淡、开机自启；重置存档、退出游戏。
 ## 窗口相关的状态都在 desk_window.gd（hud.desk），这里只是开关。
 
 const DeskWindow := preload("res://scripts/desk_window.gd")
@@ -42,12 +42,13 @@ func _build_body(v: VBoxContainer) -> void:
 func _fill() -> void:
 	clear(_rows)
 	var d = hud.desk
-	size_btns = _choice("窗口大小", ["小", "中", "大"], d.scale - 1, func(i): d.set_scale(i + 1))
-	for i in size_btns.size():
-		size_btns[i].disabled = i + 1 > d.max_scale()
-	line("在画面上滚鼠标滚轮也能切换", Kit.MUTED, _rows)
-	top_btns = _choice("总在最前", ["开", "关"], 0 if d.on_top else 1, func(i): d.set_on_top(i == 0))
+	var lo: int = d.min_scale()
+	size_btns = _choice("画面大小", ["小", "中", "大"].slice(0, d.max_scale() - lo + 1), d.scale - lo, func(i): d.set_scale(lo + i))
+	line("在画面上滚鼠标滚轮：以鼠标位置为中心放大缩小", Kit.MUTED, _rows)
+	top_btns = _choice("窗口置顶", ["开", "关"], 0 if d.on_top else 1, func(i): d.set_on_top(i == 0))
 	fade_btns = _choice("鼠标移开后", ["一直显示", "变淡"], 1 if d.fade else 0, func(i): d.set_fade(i == 1))
+	for b in fade_btns:
+		b.disabled = not d.on_top       # 变淡是给置顶用的：不置顶时别的窗口本来就能盖住它
 	var can_auto := DeskWindow.autostart_supported()
 	auto_btns = _choice("开机自启", ["开", "关"], 0 if DeskWindow.autostart_on() else 1, _on_autostart)
 	for b in auto_btns:

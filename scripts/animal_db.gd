@@ -1,13 +1,15 @@
 extends Node
 ## 动物配置表：data/animals.json（由云桌面 tools/build_godot_assets.py 生成）
-## 动物图按屏幕 1 像素一格画（背景、界面是 2 像素一格），贴图像素是逻辑尺寸的 2 倍：
-##   tw/th = 贴图像素；w/h = 逻辑尺寸（贴图的一半），走位、影子、气泡都用 w/h。
+## 动物贴图按 ART_SCALE 显示在舱里（现在是原大，和背景同样 1 格 = 1 逻辑像素）：
+##   tw/th = 贴图像素；w/h = 逻辑尺寸（贴图 × ART_SCALE），走位、影子、气泡都用 w/h。
 ## 走路帧图集：assets/kit/walk/<id>.png + .json（frametrim 格式：逐帧裁紧 + 偏移 + 锚点=脚底）
-##   走路帧和静态图一样是 2 倍像素、都朝左画，显示时同样缩到一半；锚点横坐标已对齐静态图的身体重心。
+##   走路帧和静态图一样都朝左画，显示时同样乘 ART_SCALE；锚点横坐标已对齐静态图的身体重心。
 ## 待机动作图集：assets/kit/idle/<id>_<jing|te|dong>.png + .json（同一格式，云桌面 tools/idle9.py 生成）
 ## 撒娇动作图集：assets/kit/cute/<id>.png + .json（同一格式，kind=once：从站姿做一遍回站姿）
 
-const ART_SCALE := 0.5
+const ART_SCALE := 1.0        # 舱里的动物按贴图原大显示（旧版缩到一半，相对房间太小）
+const THUMB_SCALE := 0.5      # 界面里的缩略图仍按一半大小
+const SPEED_SCALE := 2.0      # animals.json 的速度是按一半大小定的，体型翻倍后步子也翻倍
 const CONTINENTS: Array[String] = ["萌宠", "亚洲", "欧洲", "非洲", "美洲", "澳洲"]
 
 var list: Array = []
@@ -27,7 +29,7 @@ func _ready() -> void:
 	for a in list:
 		for k in ["tier", "cost", "w", "h"]:
 			a[k] = int(a[k])
-		a["speed"] = float(a["speed"])
+		a["speed"] = float(a["speed"]) * SPEED_SCALE
 		a["tw"] = a["w"]
 		a["th"] = a["h"]
 		a["w"] = int(ceil(a["tw"] * ART_SCALE))
@@ -46,7 +48,7 @@ func thumb(id: String) -> Texture2D:
 	if not _thumb.has(id):
 		var src: Texture2D = load("res://assets/thumbs/%s.png" % id)
 		var t := ImageTexture.create_from_image(src.get_image())
-		t.set_size_override(Vector2i((Vector2(src.get_size()) * ART_SCALE).ceil()))
+		t.set_size_override(Vector2i((Vector2(src.get_size()) * THUMB_SCALE).ceil()))
 		_thumb[id] = t
 	return _thumb[id]
 

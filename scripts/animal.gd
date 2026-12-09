@@ -5,7 +5,7 @@ extends Node2D
 ## 待机动作（assets/kit/idle）：站着时随机做小动作、招牌行为，或换成休息姿势歇一会儿；夜里睡觉用休息姿势。没有素材的照旧用静态图。
 ## 撒娇动作（assets/kit/cute/<id>）：被点到、被摸到时立即播一遍，原来在做的事（走路、吃饭、发呆）先停住，播完接着做；
 ##   正在播时再点只冒爱心不重播；睡着、生病时或没有素材的，照旧原地小跳一下。
-## 静态图和走路帧都是 2 倍像素，缩到一半显示，占地仍是逻辑尺寸 w×h。
+## 静态图和走路帧按贴图原大显示（AnimalDB.ART_SCALE），占地是逻辑尺寸 w×h。
 
 enum S { IDLE, WALK, TO_FOOD, EAT, SLEEP, SICK, LEAVE, CUTE }   # CUTE 只在 _process 里当“停住”用，state 不会等于它
 
@@ -77,13 +77,14 @@ func _ready() -> void:
 # ---------------- 外部调用 ----------------
 func place_random() -> void:
 	pos_f = cabin.random_floor_point(w / 2)
+	pos_f.y = maxf(pos_f.y, _top_y())
 	position = pos_f.round()
 	moving_left = randf() < 0.5
 	_decide()
 
 
 func enter_from_door() -> void:
-	pos_f = Vector2(cabin.door_x, randi_range(cabin.FLOOR_TOP, cabin.FLOOR_BOT))
+	pos_f = Vector2(cabin.door_x, randi_range(int(_top_y()), cabin.FLOOR_BOT))
 	position = pos_f.round()
 	modulate.a = 0.0
 	_fade_in = 0.4
@@ -192,8 +193,13 @@ func _find_bowl():
 func _walk_to(t: Vector2, st: S) -> void:
 	act = {}
 	state = st
-	target = t
+	target = Vector2(t.x, maxf(t.y, _top_y()))
 	moving_left = t.x < pos_f.x
+
+
+## 脚底最靠里能站到哪：个子高的不能站太靠墙，否则头顶出画面
+func _top_y() -> float:
+	return clampf(float(h + 6), float(cabin.FLOOR_TOP), float(cabin.FLOOR_BOT))
 
 
 func _wander() -> void:
@@ -411,7 +417,7 @@ func _process(delta: float) -> void:
 					moving_left = d.x < 0.0
 					if walk.is_empty():
 						_show_static()
-						var step_len := 0.32 * 16.0 / (speed * rush)
+						var step_len := 0.32 * 16.0 * AnimalDB.SPEED_SCALE / (speed * rush)
 						bob = -1 if fmod(anim_t, step_len) < step_len * 0.5 else 0
 					else:
 						_show_walk(anim_t * clampf(rush, 1.0, 2.0))
