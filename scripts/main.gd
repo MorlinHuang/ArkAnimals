@@ -206,8 +206,8 @@ func _autotest(dir: String) -> void:
 			var tw: float = load("res://assets/kit/decor/%s.png" % id).get_width()
 			Game.decor_stock[id] = 1
 			if Items.decor_on_wall(id):
-				Game.place_decor(id, Vector2(xw + tw / 2.0, 60))
-				xw += tw + 70.0
+				Game.place_decor(id, Vector2(xw + tw / 2.0, cabin.decor_y_range(id).x))
+				xw += tw + 40.0
 			else:
 				Game.place_decor(id, Vector2(xf + tw / 2.0, cabin.FLOOR_TOP + 10))
 				xf += tw + 14.0
@@ -260,16 +260,19 @@ func _autotest(dir: String) -> void:
 	await _shot("03_bubble.png")
 	hud._on_animal_clicked(null)
 	await _test_cute(cabin.animals[int(cats[5]["uid"])])
-	# 真点一枚地上的金币（挑没被左下、右下按钮挡住的）
+	# 鼠标划过一枚地上的金币就进账（挑没被左下、右下按钮挡住的）
 	var cn = null
 	for n in cabin.layer.get_children():
 		if n.is_in_group("coin") and (cn == null or (n.position.x > 80.0 and n.position.x < 540.0)):
 			cn = n
 	var before := Game.coins
 	var floor_before: int = Game.cabin()["coins"].size()
-	await _click(cn.global_position + Vector2(0, -4))
+	var hv := InputEventMouseMotion.new()
+	hv.position = cn.global_position + Vector2(0, -4)
+	hv.global_position = hv.position
+	get_viewport().push_input(hv, true)
 	await _wait(0.2)
-	print("COIN_PICK gain=%d piles %d->%d" % [Game.coins - before, floor_before, Game.cabin()["coins"].size()])
+	print("COIN_HOVER gain=%d piles %d->%d" % [Game.coins - before, floor_before, Game.cabin()["coins"].size()])
 	await _shot("04_coin_pick.png")
 	for t in [["store", "shop", "05_store_shop.png"], ["store", "food", "06_store_food.png"], ["store", "mine", "07_store_mine.png"]]:
 		hud.open_panel(t[0], t[1])

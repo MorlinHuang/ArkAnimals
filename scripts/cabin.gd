@@ -2,7 +2,7 @@ extends Node2D
 ## 船舱内景：墙面 + 地面两层背景（各自在生态环境里换）+ 按脚底 y 排序的动物/装饰/食盆/便便/金币层 + 特效层。
 ## 画面上半是墙、下半是地面；墙和地面都是能左右平铺的瓦片，窗口多宽就铺多宽。
 ## 墙上的窗是挖空的，后面垫着航行画面（见 hud.show_view），窗里看到的就是当前航线的景色。
-## 动物产的金币从身上掉到地板，点一下才进账。
+## 动物产的金币从身上掉到地板，鼠标划过就进账（点也行）。
 ## 和 Game 的当前舱数据同步：放入的动物从门口走进来，收回的走回门口；切舱时整间重建。
 
 signal animal_clicked(animal)
@@ -13,12 +13,14 @@ const Items := preload("res://scripts/items.gd")
 const AnimalScript := preload("res://scripts/animal.gd")
 const FxScript := preload("res://scripts/fx.gd")
 const BOWL_TEX := preload("res://assets/kit/food/bowl.png")
-const COIN_ROWS := ["..kkk..", ".kllgk.", "kllggdk", "klgggdk", "kgggddk", ".kgddk.", "..kkk.."]
-const COIN_COL := {"k": Color8(122, 74, 22), "l": Color8(255, 236, 140), "g": Color8(236, 186, 64), "d": Color8(196, 136, 40)}
+const POOP_ROWS := ["......kkk......", ".....kmmlk.....", "....kmmmmmk....", "...kkmlmmmkk...", "..kmmmmmmmmmk..", "..kmlmmmmmmdk..", ".kkkmmmmmmdkkk.", "kmmmmmmmmmmmmdk", "kmlmmmmmmmmdddk", "kmmmmmmmddddddk", ".kkkkkkkkkkkkk."]
+const POOP_COL := {"k": Color("4a2c14"), "m": Color("7a4a22"), "l": Color("a8703a"), "d": Color("5e3819")}
+const COIN_TEX := preload("res://assets/kit/icons/coin.png")   # 地上的金币和界面上的金币是同一枚
+const COIN_REACH := 12.0     # 鼠标离金币中心这么近就算划到
 
 # 房间 290 高贴画面底边：墙 0～WALL_H，地面 WALL_H～ROOM_H（瓦片在 assets/kit/cabin，由云桌面 scene/cabin2/tools/cut.py 切）
 const ROOM_H := 290
-const WALL_H := 145
+const WALL_H := 160          # 墙占 55%、地面占 45%
 const FLOOR_TOP := Items.FLOOR_TOP     # 动物、装饰、食盆、金币脚底能到的范围
 const FLOOR_BOT := Items.FLOOR_BOT
 const X_MIN := 6
@@ -44,6 +46,7 @@ var _shown_floor := -1
 var _shown_w := -1
 var _rub := 0.0
 var _rub_warned := false
+var _mouse_in := false       # 鼠标在不在窗口里
 var _night_k := 0.0
 
 
@@ -136,6 +139,9 @@ func _fit_room(c: Dictionary, resized: bool) -> void:
 		for d in c[key]:
 			if float(d["x"]) > x_max - 10:
 				d["x"] = x_max - 10
+			# 摆的位置不在现在的墙面/地面范围里的（比如墙和地面的分界改过），挪回范围内
+			var yr := decor_y_range(d["id"]) if key == "decor" else Vector2i(FLOOR_TOP, FLOOR_BOT)
+			d["y"] = clampi(int(d["y"]), yr.x, yr.y)
 	if resized:
 		for a in animals.values():
 			if is_instance_valid(a):
@@ -184,13 +190,13 @@ func refresh_bowls() -> void:
 		var s := Sprite2D.new()
 		s.texture = BOWL_TEX
 		s.centered = false
-		s.offset = Vector2(-9, -BOWL_TEX.get_height())
+		s.offset = Vector2(-int(BOWL_TEX.get_width() / 2), -BOWL_TEX.get_height())
 		s.position = Vector2(float(b["x"]), float(b["y"]))
 		s.add_to_group("bowl")
 		var f := Sprite2D.new()
-		f.texture = load("res://assets/kit/food/%s_s.png" % b["food"])
+		f.texture = load("res://assets/kit/food/%s.png" % b["food"])
 		f.centered = false
-		f.position = Vector2(-int(f.texture.get_width() / 2), -BOWL_TEX.get_height() - f.texture.get_height() + 4)
+		f.position = Vector2(-int(f.texture.get_width() / 2), -BOWL_TEX.get_height() - f.texture.get_height() + 9)
 		s.add_child(f)
 		layer.add_child(s)
 	for a in animals.values():
@@ -215,16 +221,11 @@ func _add_poop_node(p: Dictionary) -> void:
 	n.set_meta("p", p)
 	n.add_to_group("poop")
 	n.draw.connect(func():
-		var dk := Color("4a2c14")
-		var md := Color("7a4a22")
-		var lt := Color("a8703a")
-		n.draw_rect(Rect2(-4, -2, 9, 2), dk)
-		n.draw_rect(Rect2(-3, -3, 7, 1), md)
-		n.draw_rect(Rect2(-3, -4, 6, 1), dk)
-		n.draw_rect(Rect2(-2, -5, 4, 1), md)
-		n.draw_rect(Rect2(-1, -6, 2, 1), dk)
-		n.draw_rect(Rect2(-2, -4, 1, 1), lt)
-		n.draw_rect(Rect2(1, -3, 1, 1), lt))
+		for r in POOP_ROWS.size():
+			var row: String = POOP_ROWS[r]
+			for c in row.length():
+				if row[c] != ".":
+					n.draw_rect(Rect2(c - 7, r - 11, 1, 1), POOP_COL[row[c]]))
 	layer.add_child(n)
 
 
@@ -281,25 +282,45 @@ func _draw_coin(n: Node2D) -> void:
 	var p: Dictionary = n.get_meta("p")
 	var y := _coin_y(n)
 	if y == 0:
-		n.draw_rect(Rect2(-3, 0, 7, 1), Color(0, 0, 0, 0.22))
-	var offs := [Vector2i(0, 0), Vector2i(-3, 1), Vector2i(3, 1)]
+		n.draw_rect(Rect2(-6, 0, 13, 1), Color(0, 0, 0, 0.22))
+	var offs := [Vector2i(0, 0), Vector2i(-6, 1), Vector2i(6, 1)]
 	var cnt := int(p["n"])
 	for j in range(cnt - 1, -1, -1):
 		var o: Vector2i = offs[j]
-		for r in COIN_ROWS.size():
-			var row: String = COIN_ROWS[r]
-			for c in row.length():
-				if row[c] != ".":
-					n.draw_rect(Rect2(o.x + c - 3, o.y + y + r - 7, 1, 1), COIN_COL[row[c]])
+		n.draw_texture(COIN_TEX, Vector2(o.x - 7, o.y + y - 14))
 
 
 func _pick_coin_at(p: Vector2):
 	var best = null
 	for n in layer.get_children():
-		if n.is_in_group("coin") and Rect2(n.position + Vector2(-7, -10), Vector2(15, 12)).has_point(p):
+		if n.is_in_group("coin") and Rect2(n.position + Vector2(-13, -16), Vector2(27, 19)).has_point(p):
 			if best == null or n.position.y > best.position.y:
 				best = n
 	return best
+
+
+func _take_coin(n: Node2D) -> void:
+	var got: int = Game.pick_coin(n.get_meta("p"))
+	spawn_fx("coin", n.position + Vector2(0, -14), "+%d" % got)
+	n.remove_from_group("coin")
+	n.queue_free()
+
+
+## 鼠标从 a 划到 b，路上碰到的金币全收（落地之后才算）
+func _hover_coins(a: Vector2, b: Vector2) -> void:
+	for n in layer.get_children():
+		if not n.is_in_group("coin") or float(n.get_meta("t")) < 0.35:
+			continue
+		var c: Vector2 = n.position + Vector2(0, -7)
+		if Geometry2D.get_closest_point_to_segment(c, a, b).distance_to(c) <= COIN_REACH:
+			_take_coin(n)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_ENTER:
+		_mouse_in = true
+	elif what == NOTIFICATION_WM_MOUSE_EXIT:
+		_mouse_in = false
 
 
 # ---------------- 工具 ----------------
@@ -322,10 +343,11 @@ func start_move_decor(n: Sprite2D) -> void:
 	moving_decor = n
 
 
-## 装饰能摆的高度范围（位置记的是图的底边中点）：挂墙的在墙上，其余在地面上
+## 装饰能摆的高度范围（位置记的是图的底边中点）：挂墙的在墙上（顶边不出画面），其余在地面上
 func decor_y_range(id: String) -> Vector2i:
 	if Items.decor_on_wall(id):
-		return Vector2i(30, WALL_H - 10)
+		var th: int = load("res://assets/kit/decor/%s.png" % id).get_height()
+		return Vector2i(clampi(th + 2, 30, WALL_H - 10), WALL_H - 10)
 	return Vector2i(FLOOR_TOP, FLOOR_BOT)
 
 
@@ -338,13 +360,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		if moving_decor:
 			var yr := decor_y_range(moving_decor.get_meta("d")["id"])
 			moving_decor.position = Vector2(clampf(round(p.x), X_MIN + 8, x_max - 8), clampf(round(p.y), yr.x, yr.y))
-		elif mode == "pet" and not locked and (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
-			var a = _pick(p)
-			if a:
-				_rub += event.relative.length()
-				if _rub >= 30.0:
-					_rub = 0.0
-					_try_pet(a)
+		elif not locked:
+			_hover_coins(p - make_input_local(event).relative, p)
+			if mode == "pet" and (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+				var a = _pick(p)
+				if a:
+					_rub += event.relative.length()
+					if _rub >= 30.0:
+						_rub = 0.0
+						_try_pet(a)
 		return
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
 		return
@@ -362,9 +386,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var cn = _pick_coin_at(p)
 	if cn:
-		var got: int = Game.pick_coin(cn.get_meta("p"))
-		spawn_fx("coin", cn.position + Vector2(0, -8), "+%d" % got)
-		cn.queue_free()
+		_take_coin(cn)
 		get_viewport().set_input_as_handled()
 		return
 	var hit = _pick(p)
@@ -377,9 +399,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	for n in layer.get_children():
-		if n.is_in_group("poop") and Rect2(n.position + Vector2(-6, -8), Vector2(13, 10)).has_point(p):
+		if n.is_in_group("poop") and Rect2(n.position + Vector2(-9, -13), Vector2(19, 15)).has_point(p):
 			var got: int = Game.remove_poop(n.get_meta("p"))
-			spawn_fx("coin", n.position + Vector2(0, -6), "+%d" % got)
+			spawn_fx("coin", n.position + Vector2(0, -12), "+%d" % got)
 			n.queue_free()
 			get_viewport().set_input_as_handled()
 			return
@@ -443,3 +465,7 @@ func _process(delta: float) -> void:
 		if n.is_in_group("coin") and float(n.get_meta("t")) < 0.6:
 			n.set_meta("t", float(n.get_meta("t")) + delta)
 			n.queue_redraw()
+			# 金币正好落在停着不动的鼠标底下：落稳就收
+			if float(n.get_meta("t")) >= 0.6 and _mouse_in and not locked and moving_decor == null and get_viewport().gui_get_hovered_control() == null:
+				var mp := get_local_mouse_position()
+				_hover_coins(mp, mp)

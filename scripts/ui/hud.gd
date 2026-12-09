@@ -376,6 +376,10 @@ func _catch_cell(tex: Texture2D, text: String, tag := "", tag_col: Color = Color
 	t.texture = tex
 	t.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 	t.custom_minimum_size = Vector2(0, 26)
+	if tex.get_width() > 46 or tex.get_height() > 26:      # 比格子大的图缩进格子里
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		t.custom_minimum_size = Vector2(46, 26)
 	v.add_child(t)
 	var l := Kit.label(text)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
